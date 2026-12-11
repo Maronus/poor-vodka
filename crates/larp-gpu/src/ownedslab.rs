@@ -26,7 +26,7 @@
 //! kept never pass twice the most bytes of copies alive at once, the slack
 //! and the heap being filled; a committed buffer each kept the bytes alive.
 
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::{
@@ -186,9 +186,22 @@ fn shared_copies_for(mode: Option<&str>, physical: u64) -> bool {
         }
 }
 
+static SHARED_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Stops shared placement for the rest of the run and drops the heap being
+/// filled: a placement the host refuses (an upload heap takes no
+/// shader-writeable buffer) would otherwise be retried for every copy.
+pub(crate) fn disable_shared() {
+    if !SHARED_OFF.swap(true, Relaxed) {
+        SLABS.lock().unwrap_or_else(|e| e.into_inner()).now = None;
+        tracing::warn!("host copies: shared heaps disabled for this run (a placed buffer was refused)");
+    }
+}
+
 fn shared_copies() -> bool {
     static SHARED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SHARED.get_or_init(|| {
+    !SHARED_OFF.load(Relaxed)
+        && *SHARED.get_or_init(|| {
         let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
         let on = shared_copies_for(
             std::env::var("LARP_SHARED_COPIES").ok().as_deref(),
