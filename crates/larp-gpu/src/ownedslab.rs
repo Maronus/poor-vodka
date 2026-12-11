@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES,
-    D3D12_HEAP_TYPE_DEFAULT, ID3D12Heap,
+    D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_UPLOAD, ID3D12Heap,
 };
 
 /// The bytes of a heap.
@@ -173,6 +173,37 @@ pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
     SLABS.lock().unwrap_or_else(|e| e.into_inner()).place(size, || make(false))
 }
 
+</// Whether the heaps copies are placed in live in system memory (visible
+/// to the GPU over the bus, L0 pool) instead of on the card, freeing the
+/// card's own memory for streamed textures. `LARP_SHARED_COPIES=1` forces
+/// it, `=0` forbids it; unset or `auto` takes it on adapters under 6 GiB,
+/// where the copies' card memory is the scarce resource.
+fn shared_copies_for(mode: Option<&str>, physical: u64) -> bool {
+        match mode {
+            Some("0") => false,
+            Some("1") => true,
+            _ => physical != 0 && physical < (6 << 30),
+        }
+}
+
+fn shared_copies() -> bool {
+    static SHARED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHARED.get_or_init(|| {
+        let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
+        let on = shared_copies_for(
+            std::env::var("LARP_SHARED_COPIES").ok().as_deref(),
+            physical,
+        );
+        if on {
+            tracing::info!(
+                physical_mb = physical >> 20,
+                "host copies: shared (system-memory) heaps (LARP_SHARED_COPIES)"
+            );
+        }
+        on
+    })
+}
+
 /// Adapted from larpcity/larp#5400. Retain the heap on the resource
 /// itself before publishing it, including when it is a staging buffer
 /// whose lifetime can extend past the shadow's.
@@ -195,10 +226,14 @@ pub(crate) fn shadow_buffer(size: u64, shared: bool) -> Option<(windows::Win32::
 }
 
 fn properties(shared: bool) -> D3D12_HEAP_PROPERTIES {
+    properties_mode(shared, shared_copies())
+}
+
+fn properties_mode(shared: bool, copies_in_system_memory: bool) -> D3D12_HEAP_PROPERTIES {
     use windows::Win32::Graphics::Direct3D12::{
         D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, D3D12_HEAP_TYPE_CUSTOM, D3D12_MEMORY_POOL_L0,
     };
-    if shared {
+    if shared && copies_in_system_memory {
         D3D12_HEAP_PROPERTIES {
             Type: D3D12_HEAP_TYPE_CUSTOM,
             CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
@@ -215,7 +250,7 @@ fn make(shared: bool) -> Option<ID3D12Heap> {
     let counts = if shared { &SHARED_COUNTS } else { &COUNTS };
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: HEAP,
-        Properties: properties(shared),
+<        Properties: properties(shared),
         Alignment: 0,
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
@@ -249,16 +284,30 @@ mod tests {
     }
 
     #[test]
-    fn shared_placements_match_the_committed_buffer_mapping_and_have_their_own_budget() {
+<    fn shared_placements_match_the_committed_buffer_mapping_and_have_their_own_budget() {
         use windows::Win32::Graphics::Direct3D12::*;
-        let shared = properties(true);
+        let shared = properties_mode(true, true);
         assert_eq!(shared.Type, D3D12_HEAP_TYPE_CUSTOM);
         assert_eq!(shared.CPUPageProperty, D3D12_CPU_PAGE_PROPERTY_WRITE_BACK);
         assert_eq!(shared.MemoryPoolPreference, D3D12_MEMORY_POOL_L0);
+        assert_eq!(properties_mode(true, false).Type, D3D12_HEAP_TYPE_DEFAULT);
+        assert_eq!(properties_mode(false, true).Type, D3D12_HEAP_TYPE_DEFAULT);
         assert_eq!(properties(false).Type, D3D12_HEAP_TYPE_DEFAULT);
         assert!(!std::ptr::eq(&COUNTS, &SHARED_COUNTS));
         assert!(shadow_buffer(0, true).is_none());
         assert!(shadow_buffer(LARGEST + 1, false).is_none());
+    }
+
+    #[test]
+    fn shared_copies_default_on_only_under_6_gib() {
+        const GIB: u64 = 1 << 30;
+        assert!(shared_copies_for(None, 4 * GIB));
+        assert!(shared_copies_for(Some("auto"), 4 * GIB));
+        assert!(!shared_copies_for(None, 6 * GIB));
+        assert!(!shared_copies_for(Some("auto"), 8 * GIB));
+        assert!(!shared_copies_for(None, 0));
+        assert!(shared_copies_for(Some("1"), 16 * GIB));
+        assert!(!shared_copies_for(Some("0"), 4 * GIB));
     }
 
     #[test]
