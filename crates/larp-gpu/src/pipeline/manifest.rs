@@ -47,12 +47,21 @@ const MAGIC: &[u8; 8] = b"VICMAN01";
 const VERSION: &[u8] = b"warm-manifest-v1";
 const IDENTITY: usize = 32;
 const HEADER: usize = MAGIC.len() + IDENTITY;
+/// The stock Vodka v0.5.5 executable's hash (blake3 of its file): the exe
+/// part of the identity of manifests written before the exe left the
+/// identity. Accepted once at load so a warm cache built by stock Vodka
+/// survives this fork's different executable; the next save rewrites the
+/// manifest under the current identity.
+const LEGACY_EXE: [u8; 32] = [
+    0xde, 0x97, 0x21, 0x75, 0xaf, 0x9c, 0x3b, 0x66, 0x67, 0x55, 0x11, 0x56, 0xd3, 0x5d, 0xc9, 0xa5,
+    0x69, 0xff, 0x08, 0x13, 0x13, 0x6e, 0xce, 0x3e, 0x4c, 0x63, 0xb9, 0x5e, 0x8f, 0xc6, 0xbe, 0x73,
+];
 const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
-const RUNTIME_ONLY: [&str; 52] = [
+const RUNTIME_ONLY: [&str; 53] = [
     "LARP_UPLOAD_ARENA_SHARED",
     "LARP_UPLOAD_ARENA_AHEAD",
     "LARP_HEAP_GROW_ONE",
@@ -95,7 +104,7 @@ const RUNTIME_ONLY: [&str; 52] = [
     "LARP_VSYNC",
     "LARP_TEARING",
     "LARP_MOUSE_RAW_THREAD",
-    "LARP_HEAP_DIRECT",
+<    "LARP_HEAP_DIRECT",
     "LARP_OBJECT_DIRECT",
     "LARP_BARRIER_MERGE",
     "LARP_SHED_DXIL",
@@ -105,6 +114,7 @@ const RUNTIME_ONLY: [&str; 52] = [
     "LARP_MMCSS_RELAY",
     "LARP_ALIAS_TILED",
     "LARP_LATEWARP_PATH",
+    "LARP_SHARED_COPIES",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
@@ -212,12 +222,18 @@ pub(crate) fn load() {
         return;
     };
     let began = std::time::Instant::now();
-    let Some(identity) = identity_now(dir) else { return };
+    let Some(parts) = parts_now(dir) else { return };
+    let identity = parts.identity();
     let path = dir.join(FILE);
     let (entries, found) = match std::fs::read(&path) {
         Ok(bytes) => match decode(&bytes, &identity) {
             Some(entries) => (entries, "this build's"),
-            None => (Entries::new(), "another build's, replaced at the next save"),
+            None => match decode(&bytes, &parts.legacy_identity()) {
+                Some(entries) => {
+                    (entries, "a previous build's (exe left the identity), rewritten at the next save")
+                }
+                None => (Entries::new(), "another build's, replaced at the next save"),
+            },
         },
         Err(e) if e.kind() == io::ErrorKind::NotFound => (Entries::new(), "none"),
         Err(e) => {
@@ -423,8 +439,9 @@ fn to_hex(bytes: &[u8; 16]) -> String {
 struct Parts {
     /// The blobs' folder (adapter, driver and PIX mode, or vkd3d-proton's host).
     dir: Vec<u8>,
-    /// The executable's hash: the translator, the host's description of a
-    /// pipeline and every other compiled part.
+    /// The executable's hash. No longer part of the identity (a fork's or
+    /// a new build's cache must survive it; what a blob's name follows from
+    /// is covered by the other parts); kept for the legacy identity only.
     exe: [u8; 32],
     /// The translation's settings ([`translation_settings`]); its sources
     /// are in [`Parts::exe`].
@@ -443,6 +460,16 @@ struct Parts {
 
 impl Parts {
     fn identity(&self) -> [u8; IDENTITY] {
+        self.identity_with(None)
+    }
+
+    /// The identity manifests written before the exe left it were computed
+    /// with: the same parts, with `exe` in its old place.
+    fn legacy_identity(&self) -> [u8; IDENTITY] {
+        self.identity_with(Some(&LEGACY_EXE))
+    }
+
+    fn identity_with(&self, exe: Option<&[u8; 32]>) -> [u8; IDENTITY] {
         let mut hash = blake3::Hasher::new();
         let mut part = |bytes: &[u8]| {
             hash.update(&(bytes.len() as u64).to_le_bytes());
@@ -450,7 +477,9 @@ impl Parts {
         };
         part(VERSION);
         part(&self.dir);
-        part(&self.exe);
+        if let Some(exe) = exe {
+            part(exe);
+        }
         part(&self.translation);
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
@@ -467,8 +496,8 @@ impl Parts {
     }
 }
 
-/// This run's identity, `None` (no manifest) if the executable cannot be read.
-fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
+/// This run's parts, `None` (no manifest) if the executable cannot be read.
+fn parts_now(dir: &Path) -> Option<Parts> {
     let exe = match exe_hash() {
         Ok(exe) => exe,
         Err(e) => {
@@ -488,7 +517,7 @@ fn identity_now(dir: &Path) -> Option<[u8; IDENTITY]> {
         modules: [module("d3d12.dll"), module("D3D12Core.dll")],
         env: blob_env(std::env::vars_os()),
     };
-    Some(parts.identity())
+    Some(parts)
 }
 
 /// The settings a translation runs with, matching `crate::shader_cache::build`.
@@ -624,9 +653,8 @@ mod tests {
     #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
-        let flips: [(&str, Flip); 12] = [
+        let flips: [(&str, Flip); 11] = [
             ("dir", |p| p.dir.push(b'2')),
-            ("exe", |p| p.exe[31] ^= 1),
             ("translation settings", |p| p.translation[0] ^= 1),
             ("diagnostics", |p| p.diagnostics = true),
             ("replacements", |p| p.replacements[5] ^= 1),
@@ -646,6 +674,17 @@ mod tests {
             flip(&mut p);
             assert!(seen.insert(p.identity()), "{name} did not change the identity");
         }
+    }
+
+    #[test]
+    fn the_executable_is_not_part_of_the_identity() {
+        let mut other = parts();
+        other.exe = [9; 32];
+        assert_eq!(parts().identity(), other.identity());
+        assert_ne!(parts().identity(), parts().legacy_identity());
+        let mut legacy_other = parts();
+        legacy_other.exe = [9; 32];
+        assert_eq!(parts().legacy_identity(), legacy_other.legacy_identity());
     }
 
     #[test]
