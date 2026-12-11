@@ -56,6 +56,12 @@ const LEGACY_EXE: [u8; 32] = [
     0xde, 0x97, 0x21, 0x75, 0xaf, 0x9c, 0x3b, 0x66, 0x67, 0x55, 0x11, 0x56, 0xd3, 0x5d, 0xc9, 0xa5,
     0x69, 0xff, 0x08, 0x13, 0x13, 0x6e, 0xce, 0x3e, 0x4c, 0x63, 0xb9, 0x5e, 0x8f, 0xc6, 0xbe, 0x73,
 ];
+/// The first poor-vodka build's executable hash (blake3 of its file): the
+/// identity of manifests that build wrote while the exe was still in it.
+const LEGACY_EXE_V2: [u8; 32] = [
+    0x97, 0x70, 0xc4, 0xc8, 0x80, 0x45, 0x55, 0xa7, 0xa3, 0x03, 0x1b, 0x4f, 0xa1, 0xe5, 0x4f, 0x4e,
+    0xc6, 0x10, 0x56, 0x04, 0x73, 0xbe, 0x20, 0xdd, 0xcc, 0x8c, 0xda, 0x07, 0xbc, 0xad, 0xe8, 0xb0,
+];
 const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
@@ -226,15 +232,21 @@ pub(crate) fn load() {
     let identity = parts.identity();
     let path = dir.join(FILE);
     let (entries, found) = match std::fs::read(&path) {
-        Ok(bytes) => match decode(&bytes, &identity) {
-            Some(entries) => (entries, "this build's"),
-            None => match decode(&bytes, &parts.legacy_identity()) {
-                Some(entries) => {
-                    (entries, "a previous build's (exe left the identity), rewritten at the next save")
-                }
-                None => (Entries::new(), "another build's, replaced at the next save"),
-            },
-        },
+        Ok(bytes) => {
+            let decoded = decode(&bytes, &identity)
+                .map(|entries| (entries, "this build's"))
+                .or_else(|| {
+                    decode(&bytes, &parts.legacy_identity()).map(|entries| {
+                        (entries, "a previous build's (exe left the identity), rewritten at the next save")
+                    })
+                })
+                .or_else(|| {
+                    decode(&bytes, &parts.legacy2_identity()).map(|entries| {
+                        (entries, "a previous build's (exe left the identity), rewritten at the next save")
+                    })
+                });
+            decoded.unwrap_or_else(|| (Entries::new(), "another build's, replaced at the next save"))
+        }
         Err(e) if e.kind() == io::ErrorKind::NotFound => (Entries::new(), "none"),
         Err(e) => {
             tracing::warn!(error = %e, path = %path.display(), "pipeline warm manifest: not read, written anew");
@@ -469,6 +481,11 @@ impl Parts {
         self.identity_with(Some(&LEGACY_EXE))
     }
 
+    /// The identity of the first poor-vodka build (see [`LEGACY_EXE_V2`]).
+    fn legacy2_identity(&self) -> [u8; IDENTITY] {
+        self.identity_with(Some(&LEGACY_EXE_V2))
+    }
+
     fn identity_with(&self, exe: Option<&[u8; 32]>) -> [u8; IDENTITY] {
         let mut hash = blake3::Hasher::new();
         let mut part = |bytes: &[u8]| {
@@ -685,6 +702,8 @@ mod tests {
         let mut legacy_other = parts();
         legacy_other.exe = [9; 32];
         assert_eq!(parts().legacy_identity(), legacy_other.legacy_identity());
+        assert_ne!(parts().identity(), parts().legacy2_identity());
+        assert_eq!(parts().legacy2_identity(), legacy_other.legacy2_identity());
     }
 
     #[test]
