@@ -1,0 +1,55 @@
+# poor-vodka — Vodka tuned for 4 GiB cards
+
+Fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka) at v0.5.5
+(commit `8c65543`), branch `4gb-vram`. Goal: run well on 4 GiB laptop GPUs
+(RTX 3050 class), where the layer's defaults — tuned for 6–8 GiB cards —
+spill card memory into shared memory and starve streamed texture loads.
+
+## What changes vs stock Vodka, and why
+
+1. **Host copies in system memory on cards under 6 GiB** (`ownedslab.rs`,
+   `LARP_SHARED_COPIES=auto|1|0`, default `auto`).
+   The small host copies of GPU-owned memory were placed in card heaps.
+   On a 4 GiB card that is ~635 MB of the scarce resource; in upload
+   (system-memory) heaps the card reads them over the bus instead, and the
+   streamed textures get the room. `=0` restores card placement for A/B.
+
+2. **Bulk pipeline compilation also throttles on low card headroom**
+   (`pipeline/make.rs`). The existing throttle only watched Windows
+   commit/RAM. On a 4 GiB card, compiled pipelines fill the card's budget
+   long before commit runs low, and unthrottled cold compiles push the card
+   into shared-memory spill. Makers now also throttle to 2 workers when
+   card free space falls under 512 MiB, resuming at 768 MiB — never to
+   zero, so compilation always progresses.
+
+3. **Stream-category floor of 1800 MiB on cards of 6 GiB or less**
+   (`pager.rs`). The auto category target was a third of the process
+   budget — ~1300 MiB on a 4 GiB card — which starves streaming into
+   refusal loops. The floor never exceeds the lesser of process budget
+   and physical memory, and explicit `--stream-budget` still wins.
+
+Already present in stock Vodka and kept: residency alias-pool priority
+for cards under 10 GiB, pager refusal backoff, commit/RAM compile
+throttle, warm pipeline manifest, auto stream-budget scaling.
+
+## Build (Windows, NVIDIA)
+
+```powershell
+cargo build --release -p larp   # produces target/release/vodka.exe
+```
+
+Place the built `vodka.exe` beside the runtime folders of a stock Vodka
+install (`D3D12/`, `dlss/`, `streamline/`, `mfg/`, `fsr/`, `SDL3.dll`),
+or use the upstream packaging scripts. First start re-translates shaders
+once (translator unchanged by this fork, so a warm cache from stock
+Vodka carries over).
+
+## Verification
+
+- `cargo test -p larp-gpu --lib`: 290 passed, 11 ignored (includes new
+  tests: `shared_copies_default_on_only_under_6_gib`,
+  `compile_throttle_covers_card_headroom`, extended
+  `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
+- In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
+  compare native fps median/p10, draws, card-memory line, and the
+  compile-guard/throttle lines in `play.log`.
