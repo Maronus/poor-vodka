@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_PROPERTIES,
-    D3D12_HEAP_TYPE_DEFAULT, ID3D12Heap,
+    D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_UPLOAD, ID3D12Heap,
 };
 
 /// The bytes of a heap.
@@ -173,12 +173,47 @@ pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
         .place(size, make)
 }
 
+/// Whether the heaps copies are placed in live in system memory (an upload
+/// heap the GPU reads over the bus) instead of on the card, freeing the
+/// card's own memory for streamed textures. `LARP_SHARED_COPIES=1` forces
+/// it, `=0` forbids it; unset or `auto` takes it on adapters under 6 GiB,
+/// where the copies' card memory is the scarce resource.
+fn shared_copies_for(mode: Option<&str>, physical: u64) -> bool {
+    match mode {
+        Some("0") => false,
+        Some("1") => true,
+        _ => physical != 0 && physical < (6 << 30),
+    }
+}
+
+fn shared_copies() -> bool {
+    static SHARED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SHARED.get_or_init(|| {
+        let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
+        let on = shared_copies_for(
+            std::env::var("LARP_SHARED_COPIES").ok().as_deref(),
+            physical,
+        );
+        if on {
+            tracing::info!(
+                physical_mb = physical >> 20,
+                "host copies: shared (system-memory) heaps (LARP_SHARED_COPIES)"
+            );
+        }
+        on
+    })
+}
+
 fn make() -> Option<ID3D12Heap> {
     let host = crate::host::host()?;
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: HEAP,
         Properties: D3D12_HEAP_PROPERTIES {
-            Type: D3D12_HEAP_TYPE_DEFAULT,
+            Type: if shared_copies() {
+                D3D12_HEAP_TYPE_UPLOAD
+            } else {
+                D3D12_HEAP_TYPE_DEFAULT
+            },
             ..Default::default()
         },
         Alignment: 0,
@@ -210,6 +245,18 @@ mod tests {
 
     fn counts() -> &'static Counts {
         Box::leak(Box::default())
+    }
+
+    #[test]
+    fn shared_copies_default_on_only_under_6_gib() {
+        const GIB: u64 = 1 << 30;
+        assert!(shared_copies_for(None, 4 * GIB));
+        assert!(shared_copies_for(Some("auto"), 4 * GIB));
+        assert!(!shared_copies_for(None, 6 * GIB));
+        assert!(!shared_copies_for(Some("auto"), 8 * GIB));
+        assert!(!shared_copies_for(None, 0));
+        assert!(shared_copies_for(Some("1"), 16 * GIB));
+        assert!(!shared_copies_for(Some("0"), 4 * GIB));
     }
 
     #[test]
