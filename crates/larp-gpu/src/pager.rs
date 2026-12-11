@@ -168,7 +168,11 @@ pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option
 
 /// The target for scaling streaming categories. Use the explicit target when
 /// present. For an adapter under 10 GiB, otherwise use a third of the lesser
-/// of its dedicated memory and the current process budget, rounded to 64 KiB.
+/// of its dedicated memory and the current process budget, rounded to 64 KiB;
+/// adapters of 6 GiB or less keep a floor of 1800 MiB (never above that
+/// lesser figure): a third of a 4 GiB card's budget starves streaming into
+/// refusal loops, while 1800 MiB is what such cards run their categories at
+/// with the host copies kept in system memory.
 fn auto_category_target(asked: u64, process_budget: u64, physical: u64) -> u64 {
     if asked != 0 {
         return asked;
@@ -176,7 +180,13 @@ fn auto_category_target(asked: u64, process_budget: u64, physical: u64) -> u64 {
     if physical == 0 || physical >= (10 << 30) {
         return 0;
     }
-    (process_budget.min(physical) / 3) & !0xFFFF
+    let base = process_budget.min(physical);
+    let third = (base / 3) & !0xFFFF;
+    if physical <= (6 << 30) {
+        third.max(((1800u64 << 20).min(base)) & !0xFFFF)
+    } else {
+        third
+    }
 }
 
 /// The target the launch asked for (`larp run --stream-budget`) lowers
@@ -1887,6 +1897,11 @@ mod tests {
         assert_eq!(auto_category_target(0, 16 << 30, 16 << 30), 0);
         assert_eq!(auto_category_target(0, 0, 0), 0);
         assert_eq!(auto_category_target(0, 8 << 30, 0), 0);
+        // Cards of 6 GiB or less keep the 1800 MiB floor, capped by the
+        // lesser of process budget and physical memory.
+        assert_eq!(auto_category_target(0, 4 << 30, 4 << 30), 1800 * MIB);
+        assert_eq!(auto_category_target(0, 1500 * MIB, 4 << 30), 1500 * MIB);
+        assert_eq!(auto_category_target(0, 6 << 30, 6 << 30), 2 << 30);
     }
 
     static TEST_SERIAL: Mutex<()> = Mutex::new(());
