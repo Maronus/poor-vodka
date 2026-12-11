@@ -995,6 +995,46 @@ pub(crate) fn shared(p: Pending) -> Arc<Pending> {
     shared.get_or_insert_with(HashMap::new).entry(p.key.clone()).or_insert_with(|| Arc::new(p)).clone()
 }
 
+/// Whether a made pipeline may be let go from the shared registry under
+/// memory pressure: made and kept, nothing queued or making it, and the
+/// registry its only holder, so dropping it releases its host pipeline.
+fn evictable_counts(strong_count: usize, queue_state: u8, kept: bool) -> bool {
+    strong_count == 1 && queue_state == NOT_QUEUED && kept
+}
+
+fn evictable(p: &Arc<Pending>) -> bool {
+    evictable_counts(
+        Arc::strong_count(p),
+        p.queue_state.load(Ordering::Relaxed),
+        p.made.get().is_some_and(|made| made.is_some()),
+    )
+}
+
+/// Lets go up to `limit` idle kept pipelines, oldest first-asked first,
+/// releasing their host pipelines on the card. Candidates are chosen and
+/// removed under the registry lock, so no new holder can appear mid-check
+/// (`shared` takes the same lock); lists and queues hold their own clones,
+/// which the sole-owner test excludes.
+fn evict_idle_pipelines(limit: usize) -> usize {
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(map) = shared.as_mut() else {
+        return 0;
+    };
+    let mut candidates: Vec<(u64, String)> = map
+        .iter()
+        .filter(|(_, p)| evictable(p))
+        .map(|(key, p)| (p.asked.load(Ordering::Relaxed), key.clone()))
+        .collect();
+    candidates.sort();
+    let mut evicted = 0;
+    for (_, key) in candidates.into_iter().take(limit) {
+        if map.remove(&key).is_some() {
+            evicted += 1;
+        }
+    }
+    evicted
+}
+
 /// Hands `p` to the workers unless it is queued or made, or one of its
 /// shaders is skipped (`LARP_SKIP_PIPELINES`).
 fn queue(p: &Arc<Pending>) {
@@ -1668,9 +1708,10 @@ fn compile_resumed(commit: u64, phys: u64, card_free: Option<u64>) -> bool {
 }
 
 /// Issue #129 / #239 / PR #209: during bulk first-time pipeline compilation,
-/// cap extra workers (`worker >= 2`) if Windows commit headroom OR available
-/// physical RAM drops below 2 GiB until both recover above 3 GiB (or bulk
-/// compilation ends), preventing OOM / pagefile thrashing without deadlocking
+/// cap extra workers (`worker >= 2`) if Windows commit headroom, available
+/// physical RAM, or card-memory headroom drops too low until all recover
+/// (or bulk compilation ends), evicting idle kept pipelines under card
+/// pressure and preventing OOM / pagefile thrashing without deadlocking
 /// popped jobs.
 fn wait_for_commit_headroom(worker: usize) {
     const SAMPLE_STRIDE: u64 = 8;
@@ -1700,6 +1741,10 @@ fn wait_for_commit_headroom(worker: usize) {
             card_free_mb = ?card_headroom().map(|free| free >> 20),
             "host pipeline workers: low memory headroom (windows or card); throttling bulk compile to 2 workers until memory drains"
         );
+        let evicted = evict_idle_pipelines(512);
+        if evicted > 0 {
+            tracing::info!(evicted, "host pipeline workers: evicted idle pipelines under memory pressure");
+        }
     }
     while !compile_resumed(commit, phys, card_headroom()) && bulk_building() {
         std::thread::sleep(Duration::from_millis(100));
@@ -1709,6 +1754,10 @@ fn wait_for_commit_headroom(worker: usize) {
                 phys = p;
             }
             None => break,
+        }
+        let evicted = evict_idle_pipelines(512);
+        if evicted > 0 {
+            tracing::info!(evicted, "host pipeline workers: evicted idle pipelines under memory pressure");
         }
     }
     THROTTLED.store(false, Ordering::Relaxed);
@@ -2110,6 +2159,17 @@ mod tests {
         assert!(!compile_resumed(3 * GIB, 3 * GIB, Some(CARD_RESUME_BYTES - 1)));
         assert!(!compile_resumed(3 * GIB - 1, 3 * GIB, None));
         assert!(compile_resumed(3 * GIB, 3 * GIB, None));
+    }
+
+    #[test]
+    fn evictable_only_when_kept_idle_and_solely_owned() {
+        assert!(evictable_counts(1, NOT_QUEUED, true));
+        assert!(!evictable_counts(2, NOT_QUEUED, true));
+        assert!(!evictable_counts(1, QUEUED, true));
+        assert!(!evictable_counts(1, REQUESTED, true));
+        assert!(!evictable_counts(1, MAKING, true));
+        assert!(!evictable_counts(1, NOT_QUEUED, false));
+        assert!(!evictable_counts(0, NOT_QUEUED, true));
     }
 
     #[test]
