@@ -28,6 +28,12 @@ spill card memory into shared memory and starve streamed texture loads.
    refusal loops. The floor never exceeds the lesser of process budget
    and physical memory, and explicit `--stream-budget` still wins.
 
+4. **Idle pipeline eviction under card pressure** (`pipeline/make.rs`).
+   When the compile throttle engages on low card headroom, idle kept
+   pipelines (made, not queued, registry as sole owner) are evicted
+   oldest-first, releasing their host pipelines on the card so makers
+   keep progressing instead of waiting for memory nothing frees.
+
 Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
 throttle, warm pipeline manifest, auto stream-budget scaling.
@@ -46,9 +52,10 @@ Vodka carries over).
 
 ## Verification
 
-- `cargo test -p larp-gpu --lib`: 290 passed, 11 ignored (includes new
+- `cargo test -p larp-gpu --lib`: 291 passed, 11 ignored (includes new
   tests: `shared_copies_default_on_only_under_6_gib`,
-  `compile_throttle_covers_card_headroom`, extended
+  `compile_throttle_covers_card_headroom`,
+  `evictable_only_when_kept_idle_and_solely_owned`, extended
   `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
 - In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
   compare native fps median/p10, draws, card-memory line, and the
