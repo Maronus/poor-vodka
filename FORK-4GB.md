@@ -34,6 +34,14 @@ spill card memory into shared memory and starve streamed texture loads.
    oldest-first, releasing their host pipelines on the card so makers
    keep progressing instead of waiting for memory nothing frees.
 
+5. **Warm manifest survives a different executable** (`pipeline/manifest.rs`).
+   The manifest identity hashed the executable file, so any fork or rebuild
+   discarded the warm cache and recompiled ~83k listed pipelines. The exe
+   is out of the identity (translator settings, replacements, samplers,
+   runtime modules and description-affecting env still are), with a
+   one-time legacy fallback for manifests written by stock Vodka v0.5.5.
+   `LARP_SHARED_COPIES` is runtime-only for identity purposes.
+
 Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
 throttle, warm pipeline manifest, auto stream-budget scaling.
@@ -52,10 +60,11 @@ Vodka carries over).
 
 ## Verification
 
-- `cargo test -p larp-gpu --lib`: 291 passed, 11 ignored (includes new
+- `cargo test -p larp-gpu --lib`: 292 passed, 11 ignored (includes new
   tests: `shared_copies_default_on_only_under_6_gib`,
   `compile_throttle_covers_card_headroom`,
-  `evictable_only_when_kept_idle_and_solely_owned`, extended
+  `evictable_only_when_kept_idle_and_solely_owned`,
+  `the_executable_is_not_part_of_the_identity`, extended
   `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
 - In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
   compare native fps median/p10, draws, card-memory line, and the
