@@ -1620,6 +1620,16 @@ fn avail_memory_headroom() -> Option<(u64, u64)> {
 const COMMIT_LOW_BYTES: u64 = 2 << 30;
 /// The workers that keep compiling while memory headroom is low.
 const THROTTLED_WORKERS: usize = 2;
+/// The commit/physical level bulk compilation resumes at once throttled.
+const COMMIT_RESUME_BYTES: u64 = 3 << 30;
+/// The card-memory headroom (the layer's budget less its use,
+/// [`crate::cardmem::figures`]) under which bulk compilation is throttled
+/// the same way, and the level it resumes at. On a small card the compiled
+/// pipelines fill the card's budget long before Windows commit runs low;
+/// throttling there keeps makers from pushing the card into shared-memory
+/// spill, which is what an unthrottled cold compile does.
+const CARD_LOW_BYTES: u64 = 512 << 20;
+const CARD_RESUME_BYTES: u64 = 768 << 20;
 
 /// How many of `max_threads` offline compile threads (`larp` `translate` /
 /// `prepare-shaders --pipelines`) may compile at once with
@@ -1634,13 +1644,35 @@ pub(crate) fn effective_compile_slots(max_threads: usize, commit_headroom: Optio
     }
 }
 
+/// The card memory this process may still claim: the layer's budget less
+/// the system's count of the card's own use under it.
+fn card_headroom() -> Option<u64> {
+    crate::cardmem::figures().map(|f| f.budget.saturating_sub(f.used))
+}
+
+/// Whether bulk compilation is under the level that throttles it: Windows
+/// commit or physical RAM under [`COMMIT_LOW_BYTES`], or the card under
+/// [`CARD_LOW_BYTES`] free.
+fn compile_low(commit: u64, phys: u64, card_free: Option<u64>) -> bool {
+    commit < COMMIT_LOW_BYTES
+        || phys < COMMIT_LOW_BYTES
+        || card_free.is_some_and(|free| free < CARD_LOW_BYTES)
+}
+
+/// Whether a throttled run has drained back to [`COMMIT_RESUME_BYTES`] of
+/// Windows headroom and [`CARD_RESUME_BYTES`] of card headroom.
+fn compile_resumed(commit: u64, phys: u64, card_free: Option<u64>) -> bool {
+    commit >= COMMIT_RESUME_BYTES
+        && phys >= COMMIT_RESUME_BYTES
+        && card_free.map_or(true, |free| free >= CARD_RESUME_BYTES)
+}
+
 /// Issue #129 / #239 / PR #209: during bulk first-time pipeline compilation,
 /// cap extra workers (`worker >= 2`) if Windows commit headroom OR available
 /// physical RAM drops below 2 GiB until both recover above 3 GiB (or bulk
 /// compilation ends), preventing OOM / pagefile thrashing without deadlocking
 /// popped jobs.
 fn wait_for_commit_headroom(worker: usize) {
-    const RESUME_BYTES: u64 = 3 << 30;
     const SAMPLE_STRIDE: u64 = 8;
 
     static CHECKS: AtomicU64 = AtomicU64::new(0);
@@ -1657,7 +1689,7 @@ fn wait_for_commit_headroom(worker: usize) {
     let Some((mut commit, mut phys)) = avail_memory_headroom() else {
         return;
     };
-    if !already && commit >= COMMIT_LOW_BYTES && phys >= COMMIT_LOW_BYTES {
+    if !already && !compile_low(commit, phys, card_headroom()) {
         return;
     }
     THROTTLED.store(true, Ordering::Relaxed);
@@ -1665,10 +1697,11 @@ fn wait_for_commit_headroom(worker: usize) {
         tracing::warn!(
             avail_commit_mb = commit >> 20,
             avail_phys_mb = phys >> 20,
-            "host pipeline workers: low Windows memory headroom; throttling bulk compile to 2 workers until memory drains"
+            card_free_mb = ?card_headroom().map(|free| free >> 20),
+            "host pipeline workers: low memory headroom (windows or card); throttling bulk compile to 2 workers until memory drains"
         );
     }
-    while (commit < RESUME_BYTES || phys < RESUME_BYTES) && bulk_building() {
+    while !compile_resumed(commit, phys, card_headroom()) && bulk_building() {
         std::thread::sleep(Duration::from_millis(100));
         match avail_memory_headroom() {
             Some((c, p)) => {
@@ -2062,6 +2095,21 @@ mod tests {
         assert_eq!(effective_compile_slots(1, Some(0)), 1);
         assert_eq!(effective_compile_slots(0, None), 1);
         assert_eq!(effective_compile_slots(0, Some(0)), 1);
+    }
+
+    #[test]
+    fn compile_throttle_covers_card_headroom() {
+        let plenty = 64 * GIB;
+        assert!(compile_low(0, plenty, None));
+        assert!(compile_low(plenty, 0, None));
+        assert!(compile_low(plenty, plenty, Some(0)));
+        assert!(compile_low(plenty, plenty, Some(CARD_LOW_BYTES - 1)));
+        assert!(!compile_low(plenty, plenty, Some(CARD_LOW_BYTES)));
+        assert!(!compile_low(plenty, plenty, None));
+        assert!(compile_resumed(3 * GIB, 3 * GIB, Some(CARD_RESUME_BYTES)));
+        assert!(!compile_resumed(3 * GIB, 3 * GIB, Some(CARD_RESUME_BYTES - 1)));
+        assert!(!compile_resumed(3 * GIB - 1, 3 * GIB, None));
+        assert!(compile_resumed(3 * GIB, 3 * GIB, None));
     }
 
     #[test]
