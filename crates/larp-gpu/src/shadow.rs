@@ -2407,7 +2407,14 @@ impl Shadow {
             let (heap, offset, placed) = crate::ownedslab::place(size)?;
             let buffer = host()?
                 .owned_title_buffer(size, Some((&heap, offset)))
-                .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
+                .filter(|buffer| crate::poolheap::hold(buffer, &heap));
+            if buffer.is_none() {
+                // The placed heap cannot hold this buffer (an upload heap
+                // takes no shader-writeable buffer): stop placing copies
+                // in shared heaps instead of failing every placement.
+                crate::ownedslab::disable_shared();
+            }
+            let buffer = buffer?;
             slab = Some(placed);
             Some(buffer)
         });
