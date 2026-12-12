@@ -1430,13 +1430,13 @@ fn present_sender() -> Option<std::sync::mpsc::SyncSender<PresentJob>> {
             let spawned = std::thread::Builder::new().name("larp-present".into()).spawn(move || {
                 while let Ok(job) = rx.recv() {
                     let t0 = std::time::Instant::now();
-                    if job.xefg {
-                        crate::xefg::before_present();
-                    }
+                    // Lock held across Present (wave1 spike): the submit
+                    // thread's next tag waits here instead of racing Intel.
+                    let lock = if job.xefg { crate::xefg::present_begin() } else { None };
                     presented(unsafe { job.chain.Present(job.sync_interval, job.flags) });
                     note_hitch_us(HITCH_PRESENT, t0.elapsed().as_micros() as u64);
-                    if job.xefg {
-                        crate::xefg::after_present();
+                    if let Some(lock) = lock {
+                        crate::xefg::present_end(lock);
                     }
                     if job.flown != 0 {
                         present_ahead(job.flown, job.air, job.called.elapsed());
@@ -14990,14 +14990,12 @@ impl Host {
                         .is_ok()
                     });
                 if !handed_off {
-                    if xefg {
-                        crate::xefg::before_present();
-                    }
+                    let lock = if xefg { crate::xefg::present_begin() } else { None };
                     let present_t0 = std::time::Instant::now();
                     presented(p.swap_chain.Present(sync_interval, flags));
                     note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
-                    if xefg {
-                        crate::xefg::after_present();
+                    if let Some(lock) = lock {
+                        crate::xefg::present_end(lock);
                     }
                     if flown != 0 {
                         present_ahead(flown, air, called.elapsed());
