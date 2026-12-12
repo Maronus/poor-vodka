@@ -668,6 +668,18 @@ thread_local! {
     static TRANSLATOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+/// Whether the submitting thread drains the largest untranslated backlog
+/// first (`LARP_THIN_LARGEST_FIRST=1`; wave1 spike, Tequila-derived).
+fn largest_first_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_THIN_LARGEST_FIRST").is_ok_and(|v| {
+            let v = v.trim();
+            v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
+        })
+    })
+}
+
 fn threads() -> usize {
     if let Ok(raw) = std::env::var("LARP_THIN_THREADS")
         && let Ok(n) = raw.trim().parse::<usize>()
@@ -814,6 +826,15 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
         }
     }
     if !pending.is_empty() {
+        // Optional (Tequila-derived, wave1 spike): drain the largest
+        // untranslated backlog first, so the steal loop below finishes
+        // sooner. `slots` keep submission order for the final list.
+        if largest_first_on() && pending.len() > 1 {
+            pending.sort_by_cached_key(|rec| {
+                let handed = rec.handed.load(Relaxed);
+                std::cmp::Reverse(handed.saturating_sub(rec.translated.load(Relaxed)))
+            });
+        }
         // Promote every queued recording in this blocking submission to the
         // front of `READY` (preserving batch order) and immediately claim one
         // for this thread if available.
