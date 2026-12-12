@@ -123,11 +123,11 @@ the same static config measured 14.6, 13.0 and 12.6 fps on good runs
 and ~5 fps on runs in a heavier scene state. Cross-run comparisons
 below that scale should be read as indicative, not exact.
 
-Final profile: 1280x720 DLSS Quality (sharpening 0.3), XeSS FG 2x, RT
+Final profile: 1280x720 DLSS Quality (sharpening 0.1), XeSS FG 2x, RT
 directional/local shadows off, `LARP_DYN_LOD=20,23,0.35,0.75` (density
 coupled), `LARP_LAZY_PIPELINES=1` on cold caches,
-`LARP_SHARED_COPIES=auto` (breaker-protected), explicit stream budget
-2000 in the launcher script, reflex boost, texture detail 2 levels down.
+`LARP_SHARED_COPIES=auto` (breaker-protected), `LARP_THIN_THREADS=6`, explicit stream budget
+2000 in the launcher script, reflex boost, texture detail 2 levels down. DRS, shared-owned and the card cap stay opt-in (see round-2 retests).
 Native 20 sustained was not reached on this hardware; best settled
 native walking medians are ~16–17 fps on v12 (v0.6.1 base), i.e.
 ~32–34 displayed with XeSS FG. User-reported city driving was ~10 fps
