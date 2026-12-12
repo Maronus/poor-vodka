@@ -110,6 +110,7 @@ walking street), so treat cross-run comparisons as indicative.
 | v14 on Vodka v0.6.3 (walking smoke) | rebase: upstream shared-heap path merged with our <6 GiB policy; sharpening 0.1 now registers (0.15 was silently ignored by the discrete-step parser). Card memory still spills: end card 4,806 MB vs budget 2,914, no_room 6,510 in 10 min | 16.2 med | ~20 | ~2,940 med | ~32 |
 | `--card-budget 2600` (walking smoke, v14) | VRAM-fit arm: layer budget capped at 2600 MB. Refused allocations collapse 6,510 -> 43, stalls 0, heavy-scene fps 12.8 at 7,245 draws (baseline heavy bucket 11.2, n=3). Adopted into the launcher script | 12.8 med (heavy scene) | ~21 | ~7,245 | ~26 |
 | `--stream-budget 1400` on top (walking smoke, v14) | streamed pool smaller (775 vs 837 MB) but refusals rise 43 -> 417, no fps gain; rejected, launcher keeps 2000 with the card cap | 13.9 med (lighter scene) | ~18 | ~4,310 | ~28 |
+| async presenter spike `LARP_ASYNC_PRESENT=1` (walking smoke, v15) | dedicated present thread behind a depth-2 queue (XeSS only): generation fails intermittently off-thread (20 failures, displayed drops to 21.6, 31 presents >100 ms), no fps gain. Rejected; kept default-off | 15.2 med | ~25 | ~3,420 | 21.6 (broken) |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
