@@ -1010,11 +1010,21 @@ mod dyn_lod {
         /// Also step crowd/traffic density once the scale is floored
         /// (`LARP_DYN_DENSITY=0` turns just this off).
         density: bool,
+        /// Also step render scale once scale and density are floored
+        /// (`LARP_DYN_RES=0` turns just this off).
+        res: bool,
     }
 
     struct Gov {
         scale: f32,
         density: f32,
+        /// Render scale fraction (dynamic resolution stage).
+        res: f32,
+        /// The render scale the governor started from (recovery ceiling).
+        res_top: f32,
+        /// Decisions until the next resolution step is allowed.
+        res_cool: u32,
+        res_init: bool,
         last: Option<Instant>,
         start: Option<Instant>,
         frames: u32,
@@ -1031,6 +1041,26 @@ mod dyn_lod {
     pub(super) fn density_changed(density: f32) -> bool {
         DENSITY_APPLIED.swap(density.to_bits(), std::sync::atomic::Ordering::Relaxed)
             != density.to_bits()
+    }
+
+    /// The render scale currently handed to the upscaler.
+    static RES_APPLIED: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0.0f32.to_bits());
+
+    /// Whether `res` differs from the last one applied; records it.
+    pub(super) fn res_changed(res: f32) -> bool {
+        RES_APPLIED.swap(res.to_bits(), std::sync::atomic::Ordering::Relaxed)
+            != res.to_bits()
+    }
+
+    fn res_on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            !matches!(
+                std::env::var("LARP_DYN_RES").ok().as_deref().map(str::trim),
+                Some("0" | "off" | "false" | "no")
+            )
+        })
     }
 
     fn density_on() -> bool {
@@ -1051,7 +1081,7 @@ mod dyn_lod {
             if let Ok(text) = std::env::var("LARP_DYN_LOD") {
                 let v: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                 let c = match v.as_slice() {
-                    [low, high, min, max] => Config { low: *low, high: *high, min: *min, max: *max, density: density_on() },
+                    [low, high, min, max] => Config { low: *low, high: *high, min: *min, max: *max, density: density_on(), res: res_on() },
                     _ => {
                         tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 18,21,0.5,0.75); off");
                         return None;
@@ -1069,7 +1099,7 @@ mod dyn_lod {
             }
             let physical = larp_gpu::cardmem::adapter_memory();
             (physical != 0 && physical < (6 << 30)).then(|| {
-                let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75, density: density_on() };
+                let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75, density: density_on(), res: res_on() };
                 tracing::info!(
                     low = c.low, high = c.high, min = c.min, max = c.max, physical_mb = physical >> 20,
                     "dynamic draw distance scale: on (auto under 6 GiB)"
@@ -1095,29 +1125,46 @@ mod dyn_lod {
 
     /// One decision at `fps`: draw scale first (it is the cheaper lever
     /// visually), crowd/traffic density once the scale is floored and
-    /// frames still undershoot; density recovers before the scale rises
-    /// again. Density is clamped to [0.10, 1.0] (never above the title's
-    /// own default; the 0.10 floor is reached only in sustained worst-case
+    /// frames still undershoot, and render scale last (it remakes the
+    /// upscaler's resources, so `cool_ready` spaces its steps out).
+    /// Recovery runs in reverse: resolution, then density, then scale.
+    /// Density is clamped to [0.10, 1.0] (never above the title's own
+    /// default; the 0.10 floor is reached only in sustained worst-case
     /// traffic, per the v12 city report at ~12 fps even at 0.25), and
-    /// stays at 1.0 when `c.density` is off.
-    fn decide(scale: f32, density: f32, fps: f32, c: &Config) -> (f32, f32) {
+    /// stays at 1.0 when `c.density` is off. Render scale is clamped to
+    /// [1/3, res_top] and stays at `res_top` when `c.res` is off.
+    fn decide(
+        scale: f32,
+        density: f32,
+        res: f32,
+        res_top: f32,
+        fps: f32,
+        c: &Config,
+        cool_ready: bool,
+    ) -> (f32, f32, f32) {
         let step = step_for(fps, c.low, c.high);
         if step < 1.0 {
             if scale > c.min + 1e-4 {
-                ((scale * step).max(c.min), density)
+                ((scale * step).max(c.min), density, res)
+            } else if c.density && density > 0.10 + 1e-4 {
+                (scale, (density * 0.85).max(0.10), res)
+            } else if c.res && cool_ready {
+                (scale, density, (res * 0.85).max(1.0 / 3.0))
             } else if c.density {
-                (scale, (density * 0.85).max(0.10))
+                (scale, (density * 0.85).max(0.10), res)
             } else {
-                (scale, density)
+                (scale, density, res)
             }
         } else if step > 1.0 {
-            if density < 1.0 {
-                (scale, (density * 1.18).min(1.0))
+            if c.res && cool_ready && res < res_top - 1e-4 {
+                (scale, density, (res * 1.18).min(res_top))
+            } else if density < 1.0 {
+                (scale, (density * 1.18).min(1.0), res)
             } else {
-                ((scale * step).min(c.max), density)
+                ((scale * step).min(c.max), density, res)
             }
         } else {
-            (scale, density)
+            (scale, density, res)
         }
     }
 
@@ -1154,11 +1201,17 @@ mod dyn_lod {
 
     /// One frame of the world: the `(scale, density)` to hold from now
     /// on, when a decision was made (`None` between decisions or when off).
-    pub(super) fn tick() -> Option<(f32, f32)> {
+    pub(super) fn tick() -> Option<(f32, f32, f32)> {
         let c = config()?;
         let now = Instant::now();
         let mut slot = GOV.lock().unwrap_or_else(|e| e.into_inner());
-        let g = slot.get_or_insert_with(|| Gov { scale: c.max, density: 1.0, last: None, start: None, frames: 0, samples: Vec::new(), changes: 0 });
+        let g = slot.get_or_insert_with(|| Gov { scale: c.max, density: 1.0, res: 0.0, res_top: 0.0, res_cool: 0, res_init: false, last: None, start: None, frames: 0, samples: Vec::new(), changes: 0 });
+        if !g.res_init {
+            let asked = larp_gpu::dlss::asked_scale();
+            g.res = if asked > 0.0 { asked } else { 0.5 };
+            g.res_top = g.res;
+            g.res_init = true;
+        }
         let prev = g.last;
         let gap = prev.is_none_or(|last| now.duration_since(last) > GAP);
         g.last = Some(now);
@@ -1181,11 +1234,22 @@ mod dyn_lod {
         g.start = Some(now);
         g.frames = 0;
         g.samples.clear();
-        let (was, was_density) = (g.scale, g.density);
-        let (next, next_density) = decide(was, was_density, fps, &c);
-        if (next - was).abs() > 1e-4 || (next_density - was_density).abs() > 1e-4 {
+        let (was, was_density, was_res) = (g.scale, g.density, g.res);
+        let cool_ready = g.res_cool == 0;
+        let (next, next_density, next_res) =
+            decide(was, was_density, was_res, g.res_top, fps, &c, cool_ready);
+        if (next_res - was_res).abs() > 1e-4 {
+            g.res_cool = 6;
+        } else if g.res_cool > 0 {
+            g.res_cool -= 1;
+        }
+        if (next - was).abs() > 1e-4
+            || (next_density - was_density).abs() > 1e-4
+            || (next_res - was_res).abs() > 1e-4
+        {
             g.scale = next;
             g.density = next_density;
+            g.res = next_res;
             g.changes += 1;
             if g.changes <= 30 || g.changes % 25 == 0 {
                 tracing::info!(
@@ -1194,12 +1258,14 @@ mod dyn_lod {
                     to = format_args!("{next:.3}"),
                     density_from = format_args!("{was_density:.2}"),
                     density_to = format_args!("{next_density:.2}"),
+                    res_from = format_args!("{was_res:.3}"),
+                    res_to = format_args!("{next_res:.3}"),
                     changes = g.changes,
                     "dynamic draw distance scale"
                 );
             }
         }
-        Some((g.scale, g.density))
+        Some((g.scale, g.density, g.res))
     }
 
     #[cfg(test)]
@@ -1226,26 +1292,37 @@ mod dyn_lod {
 
         #[test]
         fn decide_spends_density_only_at_the_scale_floor() {
-            let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75, density: true };
-            // Under the band with scale left: scale moves, density stays.
-            assert_eq!(decide(0.75, 1.0, 10.0, &c), (0.5625, 1.0));
-            // Floored and still under: density steps down, scale stays.
-            let (s, d) = decide(0.5, 1.0, 10.0, &c);
+            let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75, density: true, res: true };
+            // Under the band with scale left: scale moves, density/res stay.
+            assert_eq!(decide(0.75, 1.0, 0.667, 0.667, 10.0, &c, true), (0.5625, 1.0, 0.667));
+            // Floored and still under: density steps down, scale/res stay.
+            let (s, d, r) = decide(0.5, 1.0, 0.667, 0.667, 10.0, &c, true);
             assert_eq!(s, 0.5);
             assert!((d - 0.85).abs() < 1e-6);
+            assert_eq!(r, 0.667);
             // Density never below the 0.10 floor.
-            assert_eq!(decide(0.5, 0.11, 10.0, &c).1, 0.10);
-            assert!(decide(0.5, 0.27, 10.0, &c).1 > 0.20);
-            // Over the band: density recovers before the scale rises.
-            let (s, d) = decide(0.5, 0.85, 30.0, &c);
-            assert_eq!(s, 0.5);
-            assert_eq!(d, 1.0);
-            assert_eq!(decide(0.5, 1.0, 30.0, &c), (0.525, 1.0));
+            assert_eq!(decide(0.5, 0.11, 0.667, 0.667, 10.0, &c, true).1, 0.10);
+            assert!(decide(0.5, 0.27, 0.667, 0.667, 10.0, &c, true).1 > 0.20);
+            // Scale and density floored: resolution steps down when cooled.
+            let (s, d, r) = decide(0.5, 0.10, 0.667, 0.667, 10.0, &c, true);
+            assert_eq!((s, d), (0.5, 0.10));
+            assert!((r - 0.667 * 0.85).abs() < 1e-6);
+            // Cooling: no resolution step this decision.
+            assert_eq!(decide(0.5, 0.10, 0.667, 0.667, 10.0, &c, false).2, 0.667);
+            // Resolution never below the ultra-performance floor.
+            assert_eq!(decide(0.5, 0.10, 0.34, 0.667, 10.0, &c, true).2, 1.0 / 3.0);
+            // Over the band: resolution recovers first.
+            let (s, d, r) = decide(0.5, 0.85, 0.5, 0.667, 30.0, &c, true);
+            assert_eq!((s, d), (0.5, 0.85));
+            assert!((r - 0.5 * 1.18).abs() < 1e-6);
+            // Then density, then scale.
+            assert_eq!(decide(0.5, 0.85, 0.667, 0.667, 30.0, &c, true), (0.5, 1.0, 0.667));
+            assert_eq!(decide(0.5, 1.0, 0.667, 0.667, 30.0, &c, true), (0.525, 1.0, 0.667));
             // In band: nothing moves.
-            assert_eq!(decide(0.6, 0.7, 19.5, &c), (0.6, 0.7));
-            // Density off: floored scale stays put.
-            let off = Config { density: false, ..c };
-            assert_eq!(decide(0.5, 1.0, 10.0, &off), (0.5, 1.0));
+            assert_eq!(decide(0.6, 0.7, 0.5, 0.667, 19.5, &c, true), (0.6, 0.7, 0.5));
+            // Density and res off: floored scale stays put.
+            let off = Config { density: false, res: false, ..c };
+            assert_eq!(decide(0.5, 1.0, 0.667, 0.667, 10.0, &off, true), (0.5, 1.0, 0.667));
         }
 
         #[test]
@@ -1281,8 +1358,9 @@ mod dyn_lod {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
-    if let Some((scale, density)) = dyn_lod::tick() {
+    if let Some((scale, density, res)) = dyn_lod::tick() {
         let mut apply_density: Option<f32> = None;
+        let mut apply_res: Option<f32> = None;
         {
             let mut guard = state();
             if let Some(s) = guard.as_mut() {
@@ -1308,6 +1386,17 @@ pub unsafe fn asking(manager: usize) {
                 if free(Target::CrowdDensity) && free(Target::TrafficDensity) {
                     apply_density = Some(density);
                 }
+                // Render scale follows the governor wherever the
+                // environment did not fix it (a file mode is the
+                // governor's ceiling, recovered to when frames allow).
+                let res_free = s
+                    .opts
+                    .iter()
+                    .find(|o| o.def.target == Target::UpscalerScale)
+                    .is_none_or(|o| o.env.is_none());
+                if res_free {
+                    apply_res = Some(res);
+                }
             }
         }
         if let Some(d) = apply_density
@@ -1315,6 +1404,11 @@ pub unsafe fn asking(manager: usize) {
         {
             crate::population::set_crowd(Some(d));
             crate::population::set_traffic(Some(d));
+        }
+        if let Some(r) = apply_res
+            && dyn_lod::res_changed(r)
+        {
+            larp_gpu::dlss::ask_scale(f64::from(r));
         }
     }
     if !QUEUED.load(Ordering::Acquire) {
