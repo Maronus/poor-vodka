@@ -2407,17 +2407,27 @@ impl Shadow {
         // committed buffer is.
         let mut slab = None;
         let pooled = pooled.or_else(|| {
+            // Shared (system-memory) placement first when opted in: the
+            // card's copies then free card memory for streamed textures.
+            // A refusal falls back to the card slabs for this buffer only;
+            // sharing stops only after repeated refusals.
+            if crate::ownedslab::owned_shared()
+                && let Some((heap, offset, placed)) = crate::ownedslab::place_shared(size)
+            {
+                if let Some(buffer) = host()?
+                    .owned_title_buffer(size, Some((&heap, offset)))
+                    .filter(|buffer| crate::poolheap::hold(buffer, &heap))
+                {
+                    crate::ownedslab::shared_ok();
+                    slab = Some(placed);
+                    return Some(buffer);
+                }
+                crate::ownedslab::shared_failed();
+            }
             let (heap, offset, placed) = crate::ownedslab::place(size)?;
             let buffer = host()?
                 .owned_title_buffer(size, Some((&heap, offset)))
-                .filter(|buffer| crate::poolheap::hold(buffer, &heap));
-            if buffer.is_none() {
-                // The placed heap cannot hold this buffer (an upload heap
-                // takes no shader-writeable buffer): stop placing copies
-                // in shared heaps instead of failing every placement.
-                crate::ownedslab::disable_shared();
-            }
-            let buffer = buffer?;
+                .filter(|buffer| crate::poolheap::hold(buffer, &heap))?;
             slab = Some(placed);
             Some(buffer)
         });

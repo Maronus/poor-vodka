@@ -187,15 +187,54 @@ fn shared_copies_for(mode: Option<&str>, physical: u64) -> bool {
 }
 
 static SHARED_OFF: AtomicBool = AtomicBool::new(false);
+static SHARED_OK: AtomicU64 = AtomicU64::new(0);
+static SHARED_FAIL: AtomicU64 = AtomicU64::new(0);
 
-/// Stops shared placement for the rest of the run and drops the heap being
-/// filled: a placement the host refuses (an upload heap takes no
-/// shader-writeable buffer) would otherwise be retried for every copy.
+/// How many refused shared placements stop sharing for the rest of the run.
+const SHARED_FAIL_LIMIT: u64 = 32;
+
+/// Notes one shared placement that held.
+pub(crate) fn shared_ok() {
+    SHARED_OK.fetch_add(1, Relaxed);
+}
+
+/// Notes one refused shared placement; sharing stops only after repeated
+/// refusals (a single odd size must not disable it for the whole run).
+pub(crate) fn shared_failed() {
+    if SHARED_FAIL.fetch_add(1, Relaxed) + 1 >= SHARED_FAIL_LIMIT && !SHARED_OFF.load(Relaxed) {
+        disable_shared();
+    }
+}
+
+/// Stops shared placement for the rest of the run and drops the shared heap
+/// being filled: repeated refusals (an upload heap takes no
+/// shader-writeable buffer in some sizes) would otherwise be retried for
+/// every copy.
 pub(crate) fn disable_shared() {
     if !SHARED_OFF.swap(true, Relaxed) {
-        SLABS.lock().unwrap_or_else(|e| e.into_inner()).now = None;
-        tracing::warn!("host copies: shared heaps disabled for this run (a placed buffer was refused)");
+        SHARED.lock().unwrap_or_else(|e| e.into_inner()).now = None;
+        tracing::warn!(
+            placed_ok = SHARED_OK.load(Relaxed),
+            placed_failed = SHARED_FAIL.load(Relaxed),
+            "host copies: shared heaps disabled for this run (repeated refused placements)"
+        );
     }
+}
+
+/// Whether owned copies may try the shared (system-memory) heaps first:
+/// `LARP_SHARED_OWNED=1` (measured opt-in; see `fed_shared` for why the
+/// owned copies are not simply on under 6 GiB).
+pub(crate) fn owned_shared() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_SHARED_OWNED").ok().as_deref() == Some("1"))
+}
+
+/// A fresh range in a shared (system-memory) heap, or None to fall back.
+pub(crate) fn place_shared(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
+    if SHARED_OFF.load(Relaxed) {
+        return None;
+    }
+    SHARED.lock().unwrap_or_else(|e| e.into_inner()).place(size, || make(true))
 }
 
 /// Whether fed-heap buffers ([`crate::host::Host::fed_buffer`]) may live
@@ -332,6 +371,15 @@ mod tests {
         assert!(!shared_copies_for(None, 0));
         assert!(shared_copies_for(Some("1"), 16 * GIB));
         assert!(!shared_copies_for(Some("0"), 4 * GIB));
+    }
+
+    #[test]
+    fn shared_placement_bounds_and_the_ok_counter() {
+        assert!(place_shared(0).is_none());
+        assert!(place_shared(LARGEST + 1).is_none());
+        let ok = SHARED_OK.load(std::sync::atomic::Ordering::Relaxed);
+        shared_ok();
+        assert_eq!(SHARED_OK.load(std::sync::atomic::Ordering::Relaxed), ok + 1);
     }
 
     #[test]
