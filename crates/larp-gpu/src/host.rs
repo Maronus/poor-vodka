@@ -15306,13 +15306,13 @@ impl Host {
     /// [`Self::uav_buffer_in_heap`]. The feed writes it by copies and
     /// shaders read it; a buffer the card refuses there falls back to the
     /// card heap path.
-    pub(crate) fn fed_buffer(&self, pool: Pool, size: u64) -> Option<(ID3D12Resource, ID3D12Heap)> {
+    pub(crate) fn fed_buffer(&self, pool: Pool, size: u64) -> Option<(ID3D12Resource, ID3D12Heap, bool)> {
         if crate::ownedslab::fed_shared()
-            && let Some(pair) = self.fed_buffer_shared(pool, size)
+            && let Some((buffer, heap)) = self.fed_buffer_shared(pool, size)
         {
-            return Some(pair);
+            return Some((buffer, heap, true));
         }
-        self.uav_buffer_in_heap(pool, size)
+        self.uav_buffer_in_heap(pool, size).map(|(buffer, heap)| (buffer, heap, false))
     }
 
     fn fed_buffer_shared(&self, pool: Pool, size: u64) -> Option<(ID3D12Resource, ID3D12Heap)> {
@@ -15340,7 +15340,7 @@ impl Host {
 
     /// A [`Self::fed_buffer_shared`] buffer: its desc minus the
     /// unordered-access flag an upload heap refuses.
-    fn fed_buffer_from(&self, heap: &ID3D12Heap, from: u64, size: u64) -> Option<ID3D12Resource> {
+    pub(crate) fn fed_buffer_from(&self, heap: &ID3D12Heap, from: u64, size: u64) -> Option<ID3D12Resource> {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: size.max(1),
