@@ -1011,7 +1011,9 @@ mod dyn_lod {
         /// (`LARP_DYN_DENSITY=0` turns just this off).
         density: bool,
         /// Also step render scale once scale and density are floored
-        /// (`LARP_DYN_RES=0` turns just this off).
+        /// (opt-in `LARP_DYN_RES=1`: default on was measured to step the
+        /// render scale down in cities, trading image quality and DLSS
+        /// remake hitches for no fps gain in draw-bound scenes).
         res: bool,
     }
 
@@ -1056,9 +1058,9 @@ mod dyn_lod {
     fn res_on() -> bool {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
-            !matches!(
+            matches!(
                 std::env::var("LARP_DYN_RES").ok().as_deref().map(str::trim),
-                Some("0" | "off" | "false" | "no")
+                Some("1" | "on" | "true")
             )
         })
     }
