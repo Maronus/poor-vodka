@@ -57,7 +57,12 @@ spill card memory into shared memory and starve streamed texture loads.
    to the card-heap UAV path on any refusal. Unlike item 1's owned
    copies — which the breaker disables after the first refused UAV
    placement — fed buffers are the copy class that can actually live in
-   system memory, at the cost of GPU reads over the bus.
+   system memory, at the cost of GPU reads over the bus. Measured
+   regression (static-scene GPU time roughly tripled), so fed sharing is
+   now opt-in only via `LARP_SHARED_COPIES=1`; auto leaves fed buffers
+   on the card. Known limitation: line placements into a shared fed
+   heap still request unordered access and fail — another reason the
+   default is off.
 
 Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
