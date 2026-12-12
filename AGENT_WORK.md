@@ -60,3 +60,8 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - 73a347d async-presenter lock fix: REJECTED by measurement (failures 0 but Present 105-154ms, 9.2fps). Code stays gated behind LARP_ASYNC_PRESENT (default off); sync path verified neutral.
 - DLSS-G retest: REJECTED (present 0.9ms but prep 11.1/thin 7.7/GPU 31.9ms, SL allocates 4018MB over budget).
 - Next: LARP_CARD_TIMES=1 pass profiling (release build, no diagnostics needed) -> pass-shed spike design; cherry-pick 62cdad9 assessment; SUBMIT_AHEAD env A/B queued.
+
+## Card-times profile (walking heavy scene, LARP_CARD_TIMES=1)
+- Marked GPU draw work is only ~2.3 ms/frame (top pipelines ~1.3 + 0.5 ms; compute ~0.1 ms). Queue time is dominated by gaps: 'between lists' ~14 ms + 'submission not yet sent' 11-14 ms — the GPU starves while the submit thread sits in XeSS Present. Host 'GPU ms' (~27) is queue-busy wall time incl. gaps.
+- Consequence: **pass-shedding deprioritized** (ceiling ~2 ms/frame in this regime). Top pipeline hashes are translator output, not shader-replace files. City GPU-100% regime may differ; walking cannot measure it.
+- Remaining overlap lever under test: LARP_SUBMIT_AHEAD=1 (prep overlap; own telemetry line). Then cherry-pick 62cdad9 (HostList locks) assessment.
