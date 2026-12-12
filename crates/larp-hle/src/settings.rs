@@ -982,8 +982,8 @@ pub unsafe fn updating(manager: usize) {
 /// `draw_scale` pick through the ordinary commit path, so `lod_scale`,
 /// `grass_lod` and the inverse `small_cull_threshold` follow together
 /// (fields the file or the environment fixes are left alone). Decisions
-/// use the window's average rate (a frame longer than the gap starts a new
-/// window); a median-of-window variant is future work.
+/// use the window's median frame time (a frame longer than the gap starts
+/// a new window), so load hitches do not tank the scale.
 mod dyn_lod {
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -1011,6 +1011,8 @@ mod dyn_lod {
         last: Option<Instant>,
         start: Option<Instant>,
         frames: u32,
+        /// Frame durations (seconds) counted in the current window.
+        samples: Vec<f32>,
         changes: u32,
     }
 
@@ -1078,19 +1080,41 @@ mod dyn_lod {
             .map_or(0, |(i, _)| i)
     }
 
+    /// The frame rate of a window's median frame time, so load hitches in
+    /// the window do not tank the scale; `None` without a positive sample.
+    fn median_fps(samples: &[f32]) -> Option<f32> {
+        if samples.is_empty() {
+            return None;
+        }
+        let mut sorted = samples.to_vec();
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let n = sorted.len();
+        let median = if n % 2 == 1 {
+            sorted[n / 2]
+        } else {
+            (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+        };
+        (median > 0.0).then_some(1.0 / median)
+    }
+
     /// One frame of the world: the scale to hold from now on, when a
     /// decision was made (`None` between decisions or when off).
     pub(super) fn tick() -> Option<f32> {
         let c = config()?;
         let now = Instant::now();
         let mut slot = GOV.lock().unwrap_or_else(|e| e.into_inner());
-        let g = slot.get_or_insert_with(|| Gov { scale: c.max, last: None, start: None, frames: 0, changes: 0 });
-        let gap = g.last.is_none_or(|last| now.duration_since(last) > GAP);
+        let g = slot.get_or_insert_with(|| Gov { scale: c.max, last: None, start: None, frames: 0, samples: Vec::new(), changes: 0 });
+        let prev = g.last;
+        let gap = prev.is_none_or(|last| now.duration_since(last) > GAP);
         g.last = Some(now);
         if gap {
             g.start = Some(now);
             g.frames = 0;
+            g.samples.clear();
             return None;
+        }
+        if let Some(last) = prev {
+            g.samples.push(now.duration_since(last).as_secs_f32());
         }
         g.frames += 1;
         let start = *g.start.get_or_insert(now);
@@ -1098,9 +1122,10 @@ mod dyn_lod {
         if elapsed < WINDOW && g.frames < WINDOW_FRAMES {
             return None;
         }
-        let fps = g.frames as f32 / elapsed.as_secs_f32();
+        let fps = median_fps(&g.samples).unwrap_or_else(|| g.frames as f32 / elapsed.as_secs_f32());
         g.start = Some(now);
         g.frames = 0;
+        g.samples.clear();
         let was = g.scale;
         let step = step_for(fps, c.low, c.high);
         let next = if step < 1.0 {
@@ -1136,6 +1161,16 @@ mod dyn_lod {
             assert_eq!(step_for(17.0, 18.0, 21.0), 0.87);
             assert_eq!(step_for(19.5, 18.0, 21.0), 1.0);
             assert_eq!(step_for(25.0, 18.0, 21.0), 1.05);
+        }
+
+        #[test]
+        fn median_fps_ignores_hitch_outliers() {
+            let fps = super::median_fps(&[0.01, 0.02, 0.5]).unwrap();
+            assert!((fps - 50.0).abs() < 0.1);
+            let fps = super::median_fps(&[0.02, 0.02, 0.02, 0.5]).unwrap();
+            assert!((fps - 50.0).abs() < 0.1);
+            assert_eq!(super::median_fps(&[]), None);
+            assert_eq!(super::median_fps(&[0.0]), None);
         }
 
         #[test]
