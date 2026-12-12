@@ -109,14 +109,23 @@ the same static config measured 14.6, 13.0 and 12.6 fps on good runs
 and ~5 fps on runs in a heavier scene state. Cross-run comparisons
 below that scale should be read as indicative, not exact.
 
-Final profile: 1280x720 DLSS Performance, XeSS FG 2x, RT directional/local
-shadows off, `LARP_DYN_LOD=18,21,0.5,0.75`, `LARP_LAZY_PIPELINES=1` on cold
-caches, `LARP_SHARED_COPIES=auto`, explicit stream budget 2000 in the
-launcher script. Native 20 sustained was not reached on this hardware;
-best settled native is ~13–15 fps at spawn and ~15.5 fps walking on
-v10 (v0.6.1 base), i.e. ~25–31 displayed with XeSS FG. The remaining
-frame time is mostly title
+Final profile: 1280x720 DLSS Quality (sharpening 0.3), XeSS FG 2x, RT
+directional/local shadows off, `LARP_DYN_LOD=20,23,0.35,0.75` (density
+coupled), `LARP_LAZY_PIPELINES=1` on cold caches,
+`LARP_SHARED_COPIES=auto` (breaker-protected), explicit stream budget
+2000 in the launcher script, reflex boost, texture detail 2 levels down.
+Native 20 sustained was not reached on this hardware; best settled
+native walking medians are ~16–17 fps on v12 (v0.6.1 base), i.e.
+~32–34 displayed with XeSS FG. User-reported city driving was ~10 fps
+native before the density-coupled governor (v12); that case needs a
+human drive to validate. The remaining frame time is mostly title
 CPU/waits outside the layer's GPU/prep accounting.
+
+Frame Warp was not testable: it needs `nvngx_latewarp.dll`, which is
+not in the install (only `nvngx_dlss.dll`/`nvngx_dlssd.dll`/
+`nvngx_dlssg.dll`). Upstream describes it as best in first-person at
+high fps without frame generation, so it is not pursued for this
+third-person driving case unless the runtime appears.
 
 Operational notes from the night runs:
 
