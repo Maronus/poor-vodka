@@ -8,10 +8,10 @@ run game benchmarks concurrently.
 | Role | Scope | Status |
 |---|---|---|
 | CPU/Runtime | thin lists, pipeline workers, placement, present thread | running |
-| GPU/Present | Streamline init failure, XeSS Present mechanism, blit-decoupled present feasibility | running |
+| GPU/Present | Streamline init failure, XeSS Present mechanism, blit-decoupled present feasibility | **done** — see findings below |
 | VRAM/Memory | pool accounting vs physical, no_room costs, lifetime/fragmentation | **done** — see findings below |
 | Independent Research | upstream Vodka/LARP latest, ReCity et al., Track B/C credibility | running |
-| Benchmark Skeptic | walking-proxy divergence, valid metrics, improved city-proxy protocol, 1%-low parsing prototype | running |
+| Benchmark Skeptic | walking-proxy divergence, valid metrics, improved city-proxy protocol, 1%-low parsing prototype | **done** — see findings below |
 
 ## Integration pipeline for findings
 audit report → ranked spike list (lead) → skeptical review → isolated
@@ -28,3 +28,17 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - Geometry pool is ungated in code (no budget check in pieces/sparse paths); Copies made early keep card residence forever (no demotion path).
 - `card_mb` 4.4–4.8 GB = committed charge incl. ~1/3 non-resident (WDDM spill); unnamed driver/pipeline residual is invisible to budget gates.
 - Spike queue (ranked): R1 pressure may exceed player drop by 1 when refusal-driven (cardmem.rs) → R3 compaction cooldown + cross-pool relocate (+16 MiB block A/B) → R2 geometry chunk gate past target → R4 LOW residency priorities for geometry/copies heaps.
+
+## Wave-1 findings (GPU/Present audit, 2026-12-12)
+- Streamline never failed: XeSS selection **skips `streamline::init()` by policy** (host.rs:1856 guard). All DLLs present/signed/version-matched (2.14.16). The 'not set up' log is the never-initialized fallback string.
+- MFGUnlocker proxies Intel's chain even in XeSS runs (its own log) — env-only A/B launched (unlocker-off arm).
+- XeSS `Present()` 35-45ms = Intel-internal generation sync + flip pacing; scales with draws. Async-presenter failure has a code cause: `before_present` drops the RUNNING lock before `Present`, so next frame's `tag()` races Intel's in-flight Present. Fix candidate: hold lock across before->Present->after in presenter thread (gated spike).
+- DLSS-G via Streamline is the only async-Present generator (Streamline paces on own thread) but prior arm collapsed GPU ~180ms (Ampere software OF + VRAM spill + flip metering suspects). One controlled retest with VRAM headroom is queued.
+- Blit-decoupled XeSS present: infeasible as framed (no generate-into-texture API in used surface). Waitable-object forwarding unknown.
+
+## Wave-1 findings (benchmark skeptic, 2026-12-12)
+- Walking proxy: avatar pins on geometry, governor floors in ~35s via spawn transient and never recovers, streaming pressure ~0 after min 1, GPU duty ~30%. It validly measures layer metrics (prep/present buckets, pools, failures, static image) — NOT city fps/lows, GPU-bound scaling, density dynamics, compile-under-traversal, thermals.
+- Stats flaws fixed: arch0 had no in-world filter (menu pollution, 'gpu>100ms' mislabel = 1s-sample count); hitch medians are dt>=65ms-censored (estimand shifts with arm fps).
+- Exact tail metrics now computable from existing logs (`tail_stats.py`): thin4b 1% low 11.6 / 0.1% low 7.9 fps vs host median 18.2; deferauto ranks 2nd by median but 4th by 1% low (7.8, 181 frames >100ms). Keep LARP_HITCH_MS=65.
+- Past FORK rows resting on walking-only evidence are reclassified as hypotheses (band +0.6, density no-benefit, thin-4 9k+ magnitude, preset-L driving flicker). City claims need bucket-matched replicates + human fixed-route drives (logs now teed by launcher).
+- Improved proxy queued: rotating-camera walking script (menu-script-rotate.txt) + scouted vehicle boarding protocol; discard rules pre-registered (screenshots + copies/frame signature).
