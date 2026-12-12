@@ -94,6 +94,7 @@ walking street), so treat cross-run comparisons as indicative.
 | 30-min soak (walking, final profile) | stable, no collapse; end segment fastest (lighter area + governor recovery) | 15.2 med, 15.7 end | ~25 | ~3,950 | 31.0 |
 | VRS on (walking) | neutral, reverted to default | ~15.5 settled end | ~25 | ~3,700 | ~31 |
 | v10 on Vodka v0.6.1 + demand-burst workers (walking) | fork rebased to v0.6.1; while a title thread waits on a pipeline, all steady compile workers drain at normal priority (was: 2-3 capped, below-normal). Only 3 stalls >50 ms in the whole run (max 208 ms) vs 1,663 (max 2.4 s) in the earlier cold-cache run | 15.5 med | ~21 | ~5,550 | 30.8 |
+| v10 + `LARP_HEAP_DIRECT=1` (walking) | fed heap in CPU-mapped card memory, announcements written in place: prep halves (7.5 -> 3.5 ms) even at +50% draws; heavier scene run, fps not comparable | 13.3 in heavier scene | ~24 | ~8,450 | 26.4 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
