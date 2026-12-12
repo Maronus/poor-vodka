@@ -102,6 +102,7 @@ walking street), so treat cross-run comparisons as indicative.
 | v12 density-coupled governor (walking) | at the 0.5 scale floor the governor steps crowd+traffic density to 0.25 and holds; draws unchanged in this low-ambient scene, no harm; targeted at city traffic load. `LARP_DYN_DENSITY=0` opts out; file/env-fixed densities are left alone | 16.4 med | ~19 | ~5,550 | ~32 |
 | FSR FG 2x instead of XeSS (walking) | present block does not move to Present (0.0 ms) but to gpu_wait (35.7 ms); native fps same, GPU +15 ms, prep +4 ms. XeSS FG stays | 15.6 med | ~34 | ~5,880 | ~31 |
 | aggressive governor band `20,23,0.35,0.75` (walking, v12) | scale floors at 0.35, density at 0.25; +0.6 fps over the 18,21,0.5 band, adopted into the launch profile | 17.0 med | ~19 | ~5,440 | ~34 |
+| 30-min soak, final v12 profile (walking) | stable: fps thirds 16.5 -> 15.0 -> 14.9 (arrival transient then plateau, not decay), governor only 17 changes in 30 min (scale 0.35 / density 0.25 held, no oscillation), card-memory pools flat, 0 stalls, 0 frames with GPU >100 ms | 15.1 med | ~23 | ~5,430 | ~30 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
