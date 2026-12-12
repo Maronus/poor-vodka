@@ -1093,15 +1093,17 @@ mod dyn_lod {
     /// One decision at `fps`: draw scale first (it is the cheaper lever
     /// visually), crowd/traffic density once the scale is floored and
     /// frames still undershoot; density recovers before the scale rises
-    /// again. Density is clamped to [0.25, 1.0] (never above the title's
-    /// own default), and stays at 1.0 when `c.density` is off.
+    /// again. Density is clamped to [0.10, 1.0] (never above the title's
+    /// own default; the 0.10 floor is reached only in sustained worst-case
+    /// traffic, per the v12 city report at ~12 fps even at 0.25), and
+    /// stays at 1.0 when `c.density` is off.
     fn decide(scale: f32, density: f32, fps: f32, c: &Config) -> (f32, f32) {
         let step = step_for(fps, c.low, c.high);
         if step < 1.0 {
             if scale > c.min + 1e-4 {
                 ((scale * step).max(c.min), density)
             } else if c.density {
-                (scale, (density * 0.85).max(0.25))
+                (scale, (density * 0.85).max(0.10))
             } else {
                 (scale, density)
             }
@@ -1228,8 +1230,9 @@ mod dyn_lod {
             let (s, d) = decide(0.5, 1.0, 10.0, &c);
             assert_eq!(s, 0.5);
             assert!((d - 0.85).abs() < 1e-6);
-            // Density never below the 0.25 floor.
-            assert_eq!(decide(0.5, 0.27, 10.0, &c).1, 0.25);
+            // Density never below the 0.10 floor.
+            assert_eq!(decide(0.5, 0.11, 10.0, &c).1, 0.10);
+            assert!(decide(0.5, 0.27, 10.0, &c).1 > 0.20);
             // Over the band: density recovers before the scale rises.
             let (s, d) = decide(0.5, 0.85, 30.0, &c);
             assert_eq!(s, 0.5);
