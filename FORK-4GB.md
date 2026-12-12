@@ -98,6 +98,8 @@ walking street), so treat cross-run comparisons as indicative.
 | v10 + `LARP_HEAP_DIRECT=1` replicate (walking) | prep effect did not replicate (6.0 med, 7.5 second-half); 42 stalls (max 524 ms, heavier/newer area) vs 3 at baseline; rejected, stays at upstream default off | 14.1 med | ~21 | ~6,220 | 28.2 |
 | v11 FG off (walking) | XeSS pacing's ~40 ms Present block collapses to 0.7 ms but reappears as GPU-fence wait (32 ms): native fps unchanged (14.4 vs 15.5), displayed halves. Frame production, not pacing, is the cost. FG stays on in the profile; off trades smoothness for lower delay at equal native fps | 14.4 med | ~19 med (30 second-half) | ~5,640 | = native |
 | v11 demand-burst gate | `LARP_DEMAND_BURST=0` restores pre-fix caps/priority (default on); runtime-only for manifest identity. Unit test added | — | — | — | — |
+| DLSS Quality + sharpening 0.3 (walking, v11) | user's flicker/noise complaint: 480p internal vs 360p. No measurable cost in this run (scene variance ±), kept | 15.9 med | ~20 | ~5,540 | 31.4 |
+| v12 density-coupled governor (walking) | at the 0.5 scale floor the governor steps crowd+traffic density to 0.25 and holds; draws unchanged in this low-ambient scene, no harm; targeted at city traffic load. `LARP_DYN_DENSITY=0` opts out; file/env-fixed densities are left alone | 16.4 med | ~19 | ~5,550 | ~32 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
