@@ -1815,9 +1815,16 @@ fn next(worker: usize, steady: usize) -> Option<Arc<Pending>> {
         // MiniXS #501: during gameplay (!bulk_building()), cap background QUEUED
         // workers to `in_world_worker_cap()` (2 on 6C/12T), while letting up to
         // `req_cap` (4 on 6C/12T) drain on-screen REQUESTED pipelines quickly.
-        let popped = if bulk_building() || worker < cap {
+        // Demand burst: while a title thread is blocked in `wait_for`
+        // (`IN_WAIT > 0`, the multi-second stalls seen driving into new
+        // areas), every steady worker may drain requested pipelines: the
+        // title is already stopped, so compiles no longer steal frames
+        // from it; they shorten the stop. The caps bite again the moment
+        // the wait ends.
+        let demand = IN_WAIT.load(Ordering::Relaxed) > 0;
+        let popped = if bulk_building() || worker < cap || (demand && worker < steady) {
             queue.pop(worker)
-        } else if worker < req_cap {
+        } else if worker < req_cap || demand {
             queue.pop_requested(worker)
         } else {
             None
@@ -2295,7 +2302,12 @@ fn workers() -> bool {
                             return;
                         }
                         let bulk = bulk_building();
-                        sync_worker_priority(bulk, &mut current_bulk);
+                        // On the title's critical path while it waits for a
+                        // pipeline (`IN_WAIT > 0`): normal priority, as in
+                        // bulk builds. Below-normal here is how a 200 ms
+                        // compile becomes a 2 s stall on a busy CPU.
+                        let demand = IN_WAIT.load(Ordering::Relaxed) > 0;
+                        sync_worker_priority(bulk || demand, &mut current_bulk);
                         if !bulk {
                             sync_driver_compiler_priority(false);
                         } else {
