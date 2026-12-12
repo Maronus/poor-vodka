@@ -195,6 +195,12 @@ pub(crate) fn figures() -> Option<Figures> {
     look().0
 }
 
+/// The adapter's dedicated memory in bytes, or 0 when unknown: for other
+/// crates' small-card defaults.
+pub fn adapter_memory() -> u64 {
+    crate::host::host().map_or(0, |h| h.adapter_memory())
+}
+
 /// The texture detail the player asked for (`larp_game` `settings.rs`
 /// `Target::TextureDetail`): how many levels below the title's choice every
 /// streamed texture is asked for, 0 to 2. The title's own band choice is
