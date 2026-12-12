@@ -89,6 +89,7 @@ walking street), so treat cross-run comparisons as indicative.
 | RT-off replicate, v8 (static) | fed off, line-placement fix in | 12.6–12.9 | ~31 | ~5,740 | 24.7 |
 | RT-off + median governor (walking) | v9, stick-walk script | 12.9 settled end | ~30 | ~5,200 | 28.5 |
 | governor floor 0.35 + perf (walking) | no better than floor 0.5 | 12.9 | ~30 | ~6,400 | ~25.8 |
+| crowd/traffic density 50% (walking) | no benefit | 11.5 | ~35 | ~7,730 | ~23 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
