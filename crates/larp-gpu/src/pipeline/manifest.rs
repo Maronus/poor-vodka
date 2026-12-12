@@ -70,7 +70,7 @@ const RECORD: usize = 32;
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
-<const RUNTIME_ONLY: &[&str] = &[
+const RUNTIME_ONLY: &[&str] = &[
     "LARP_UPLOAD_ARENA_SHARED",
     "LARP_UPLOAD_ARENA_AHEAD",
     "LARP_HEAP_GROW_ONE",
@@ -119,7 +119,7 @@ const RECORD: usize = 32;
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
     "LARP_MOUSE_RAW_THREAD",
-<    "LARP_INPUT_SCRIPT",
+    "LARP_INPUT_SCRIPT",
     "LARP_PROMPTS",
     "LARP_MNK_BINDINGS",
     "LARP_DS_TRIGGERS",
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn every_part_changes_the_identity() {
         type Flip = fn(&mut Parts);
-<        let flips: [(&str, Flip); 16] = [
+        let flips: [(&str, Flip); 15] = [
             ("dir", |p| p.dir.push(b'2')),
             ("translation settings", |p| p.translation[0] ^= 1),
             ("depth of field left out", |p| p.postfx.dof = true),

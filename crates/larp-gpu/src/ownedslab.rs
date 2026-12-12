@@ -173,7 +173,7 @@ pub(crate) fn place(size: u64) -> Option<(ID3D12Heap, u64, Placed)> {
     SLABS.lock().unwrap_or_else(|e| e.into_inner()).place(size, || make(false))
 }
 
-</// Whether the heaps copies are placed in live in system memory (visible
+/// Whether the heaps copies are placed in live in system memory (visible
 /// to the GPU over the bus, L0 pool) instead of on the card, freeing the
 /// card's own memory for streamed textures. `LARP_SHARED_COPIES=1` forces
 /// it, `=0` forbids it; unset or `auto` takes it on adapters under 6 GiB,
@@ -274,7 +274,7 @@ fn make(shared: bool) -> Option<ID3D12Heap> {
     let counts = if shared { &SHARED_COUNTS } else { &COUNTS };
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: HEAP,
-<        Properties: properties(shared),
+        Properties: properties(shared),
         Alignment: 0,
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
@@ -308,7 +308,7 @@ mod tests {
     }
 
     #[test]
-<    fn shared_placements_match_the_committed_buffer_mapping_and_have_their_own_budget() {
+    fn shared_placements_match_the_committed_buffer_mapping_and_have_their_own_budget() {
         use windows::Win32::Graphics::Direct3D12::*;
         let shared = properties_mode(true, true);
         assert_eq!(shared.Type, D3D12_HEAP_TYPE_CUSTOM);
