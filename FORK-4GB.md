@@ -101,6 +101,7 @@ walking street), so treat cross-run comparisons as indicative.
 | DLSS Quality + sharpening 0.3 (walking, v11) | user's flicker/noise complaint: 480p internal vs 360p. No measurable cost in this run (scene variance ±), kept | 15.9 med | ~20 | ~5,540 | 31.4 |
 | v12 density-coupled governor (walking) | at the 0.5 scale floor the governor steps crowd+traffic density to 0.25 and holds; draws unchanged in this low-ambient scene, no harm; targeted at city traffic load. `LARP_DYN_DENSITY=0` opts out; file/env-fixed densities are left alone | 16.4 med | ~19 | ~5,550 | ~32 |
 | FSR FG 2x instead of XeSS (walking) | present block does not move to Present (0.0 ms) but to gpu_wait (35.7 ms); native fps same, GPU +15 ms, prep +4 ms. XeSS FG stays | 15.6 med | ~34 | ~5,880 | ~31 |
+| aggressive governor band `20,23,0.35,0.75` (walking, v12) | scale floors at 0.35, density at 0.25; +0.6 fps over the 18,21,0.5 band, adopted into the launch profile | 17.0 med | ~19 | ~5,440 | ~34 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
