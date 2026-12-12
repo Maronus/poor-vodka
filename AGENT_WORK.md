@@ -10,7 +10,7 @@ run game benchmarks concurrently.
 | CPU/Runtime | thin lists, pipeline workers, placement, present thread | **done** — see findings below |
 | GPU/Present | Streamline init failure, XeSS Present mechanism, blit-decoupled present feasibility | **done** — see findings below |
 | VRAM/Memory | pool accounting vs physical, no_room costs, lifetime/fragmentation | **done** — see findings below |
-| Independent Research | upstream Vodka/LARP latest, ReCity et al., Track B/C credibility | running |
+| Independent Research | upstream Vodka/LARP latest, ReCity et al., Track B/C credibility | **done** — see findings below |
 | Benchmark Skeptic | walking-proxy divergence, valid metrics, improved city-proxy protocol, 1%-low parsing prototype | **done** — see findings below |
 
 ## Integration pipeline for findings
@@ -48,3 +48,9 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - **Demand-burst wakeup bug (code-proven):** entering `wait_for` (IN_WAIT 0->1) does not notify parked workers; a single notify_one can be consumed by a worker that then declines (demand still 0), leaving workers 3-5 asleep while the title thread compiles inline. Fix: notify_all on 0->1 transition + priority re-sync after `next()` returns before `make()`.
 - Untested env paths with telemetry already in place: `LARP_SUBMIT_AHEAD=1` (prep overlap, own 5s line), `LARP_IN_WORLD_PIPELINE_WORKERS=3`, `LARP_OPT_RELEASE_HELD=1`, `LARP_THIN_PRIORITY=normal`. Prep-mechanism arms ARE validly measured by the walking proxy (unlike city-fps arms).
 - Spike queue: (a) demand-burst wakeup fix (code, worktree wave1-quickwins), (b) VRAM R1 pressure-exceed gate (env-gated, same worktree, A/B without rebuild), (c) SUBMIT_AHEAD smoke A/B.
+
+## Wave-1 findings (independent research, 2026-12-12)
+- Upstream Vodka main == v0.6.3 tag (released today); fork is 40 ahead / 0 behind. No upstream fix exists to pull for FG pacing/VRAM/submission.
+- No credible alternative beats Vodka on 3050-4GB today: LarpCity (sibling, same lineage; headline 4GB fix already in our base), VIctory-LITE (technique donor), Tequila (Vodka fork tuned for 16GB), VCStore (~1fps on 4090, idea donor), ReCity (pre-boot, Vulkan recomp, years out), ScarLight (Linux/RADV), no native PC build (single-source, unconfirmed).
+- **Verdict: Track A+** — stay on Vodka fork; cherry-pick env-gated, one at a time: LarpCity `f0a37ea` pager WDDM-local-budget floor (M, first) -> `c9d026b` PresentX wait scoping (S) -> `62cdad9` HostList/TLS lock reduction (M) -> `7b84ad1` fed-heap early send (M, careful) -> Tequila switches `LARP_THIN_LARGEST_FIRST`, `LARP_RT_BATCH_COPIES`, `LARP_MIP_HEAP_INDEX` (S each) -> VIctory-LITE mip-dim cap + barrier coalescing (M). All GPL-3.0 compatible. Track B/C deferred with written triggers; ReCity = monitor only.
+- Flags: third-party perf claims unverified (not benchmarked here); Tequila exact diff not enumerated; VIctory-LITE skip-hashes unverified against Vodka hash space; Take-Two DMCA risk applies to all candidates.
