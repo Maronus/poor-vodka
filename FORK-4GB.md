@@ -55,6 +55,45 @@ Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
 throttle, warm pipeline manifest, auto stream-budget scaling.
 
+## Measured results (RTX 3050 Laptop 4 GB, automated runs)
+
+Settled segments from `play.log` host lines (native = rendered fps;
+displayed = XeSS FG pictures shown). Scenes vary by run (spawn vista vs
+walking street), so treat cross-run comparisons as indicative.
+
+| Run | Config | Native fps | GPU ms | Draws | Displayed |
+|---|---|---|---|---|---|
+| fork v3 walk | 720p DLSS perf, RT low, no governor | 4.4 | ~185 | 9,840 | — (FG off) |
+| + governor (floor 0.5) walk | as above + dyn governor | 10.8 | ~54 | 7,240 | — (FG off) |
+| + RT shadows off, static spawn | XeSS FG 2x | 14.6 | ~26 | 3,663 | 27.4 |
+| static replicate | same | 13.0 | ~32 | 5,642 | ~26 |
+| Ultra perf + floor 0.35 (walk) | rejected | 7.4 | ~110 | 4,505 | — |
+| MVFG/DLSS-G arm (static) | rejected: GPU ~180 ms | 4.7 | ~180 | 5,600 | ~9.4 |
+| floor 0.25 (static) | rejected: near LODs cost more per draw | 5.1 | ~90 | 4,956 | 10.1 |
+
+Final profile: 1280x720 DLSS Performance, XeSS FG 2x, RT directional/local
+shadows off, `LARP_DYN_LOD=18,21,0.5,0.75`, `LARP_LAZY_PIPELINES=1` on cold
+caches, `LARP_SHARED_COPIES=auto`, explicit stream budget 2000 in the
+launcher script. Native 20 sustained was not reached on this hardware;
+best settled native is ~13–15 fps at spawn and ~10.8 fps walking, i.e.
+~21–28 displayed with XeSS FG. The remaining frame time is mostly title
+CPU/waits outside the layer's GPU/prep accounting.
+
+Operational notes from the night runs:
+
+- The warm manifest identity originally hashed the executable, so any
+  fork build silently discarded the warm cache and recompiled ~83k
+  listed pipelines at a few per second. Fixed above (legacy fallbacks
+  included); never purge the driver DXCache casually — it forces those
+  recompiles.
+- Synthetic key/mouse input (SendKeys/PostMessage) does not drive the
+  title's account-picker screen (it reads raw input); the layer's own
+  `LARP_INPUT_SCRIPT` pad script does. Medal's F8 clip hotkey likewise
+  ignores synthetic F8 — use a physical keypress to clip.
+- A reboot is still pending for the pagefile raise registered earlier
+  (initial 12288 / max 24576 MB); commit headroom warnings are expected
+  to disappear once it takes effect.
+
 ## Build (Windows, NVIDIA)
 
 ```powershell
