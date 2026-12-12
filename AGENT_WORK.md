@@ -65,3 +65,10 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - Marked GPU draw work is only ~2.3 ms/frame (top pipelines ~1.3 + 0.5 ms; compute ~0.1 ms). Queue time is dominated by gaps: 'between lists' ~14 ms + 'submission not yet sent' 11-14 ms — the GPU starves while the submit thread sits in XeSS Present. Host 'GPU ms' (~27) is queue-busy wall time incl. gaps.
 - Consequence: **pass-shedding deprioritized** (ceiling ~2 ms/frame in this regime). Top pipeline hashes are translator output, not shader-replace files. City GPU-100% regime may differ; walking cannot measure it.
 - Remaining overlap lever under test: LARP_SUBMIT_AHEAD=1 (prep overlap; own telemetry line). Then cherry-pick 62cdad9 (HostList locks) assessment.
+
+## Stopped 2026-12-12 night (user shutdown; resume tomorrow)
+- Deployed exe: spike `165C6862` (= spike/wave1-quickwins HEAD 0a890d4: demand-burst fix + pressure gate + async lock code gated off + largest-first + compaction cooldown gate). v19 backup `vodka.exe.poorvodka-v19.bak` for rollback.
+- Launcher profile: preset L, thin-4, THIN_LARGEST_FIRST=1 (adopted; same-exe A/B dt 72.4 vs 75.3 @6-9k). COMPACT_COOLDOWN and PRESSURE_EXCEED remain env-off in code.
+- In flight at stop: cooldown ON smoke (fast harness) — rerun on resume; then OFF control same exe. Metrics: no_room rate, moved bytes, prep, tail lows.
+- Queue: cooldown verdict -> submit-ahead already rejected -> cherry-pick 62cdad9 assessment -> THIN_LARGEST_FIRST city validation; user city tests pending: PRESSURE_EXCEED=1 drive, preset-L flicker judgement, thin-4 delay feel.
+- Goal paused by user instruction; resume with /goal resume tomorrow.
