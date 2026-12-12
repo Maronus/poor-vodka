@@ -51,6 +51,14 @@ spill card memory into shared memory and starve streamed texture loads.
    under 6 GiB. Fields fixed by file/env are left alone. Decisions average
    the window; a median-of-window variant is future work.
 
+7. **Fed-heap buffers in system memory** (`host.rs`, `shadow.rs`). The fed
+   heap's buffers (written by the feed's copies, read by shaders) are
+   created flagless in upload heaps while fed sharing is on, falling back
+   to the card-heap UAV path on any refusal. Unlike item 1's owned
+   copies — which the breaker disables after the first refused UAV
+   placement — fed buffers are the copy class that can actually live in
+   system memory, at the cost of GPU reads over the bus.
+
 Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
 throttle, warm pipeline manifest, auto stream-budget scaling.
