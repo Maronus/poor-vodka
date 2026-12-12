@@ -728,6 +728,21 @@ fn wait_all_graphics() -> bool {
     *ON.get_or_init(|| std::env::var_os("LARP_WAIT_PIPELINES").is_some_and(|v| v == "1"))
 }
 
+/// `LARP_DEMAND_BURST=0` disables the demand burst ([`next`], worker
+/// priority): the pre-fix in-world caps and below-normal priority. On by
+/// default; scheduling only, so it is runtime-only for blob identity.
+fn demand_burst_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| parse_demand_burst(std::env::var("LARP_DEMAND_BURST").ok().as_deref()))
+}
+
+fn parse_demand_burst(v: Option<&str>) -> bool {
+    match v.map(|s| s.trim().to_ascii_lowercase()) {
+        None => true,
+        Some(s) => !matches!(s.as_str(), "0" | "off" | "false" | "no"),
+    }
+}
+
 /// `LARP_QUAD_VARIANT_WAIT=1` restores synchronous waiting on non-lasting quad
 /// mask PSO variants (#1640). Off by default so draws fall back to the base PSO
 /// while background workers compile unseen variants.
@@ -1821,7 +1836,7 @@ fn next(worker: usize, steady: usize) -> Option<Arc<Pending>> {
         // title is already stopped, so compiles no longer steal frames
         // from it; they shorten the stop. The caps bite again the moment
         // the wait ends.
-        let demand = IN_WAIT.load(Ordering::Relaxed) > 0;
+        let demand = demand_burst_on() && IN_WAIT.load(Ordering::Relaxed) > 0;
         let popped = if bulk_building() || worker < cap || (demand && worker < steady) {
             queue.pop(worker)
         } else if worker < req_cap || demand {
@@ -2306,7 +2321,7 @@ fn workers() -> bool {
                         // pipeline (`IN_WAIT > 0`): normal priority, as in
                         // bulk builds. Below-normal here is how a 200 ms
                         // compile becomes a 2 s stall on a busy CPU.
-                        let demand = IN_WAIT.load(Ordering::Relaxed) > 0;
+                        let demand = demand_burst_on() && IN_WAIT.load(Ordering::Relaxed) > 0;
                         sync_worker_priority(bulk || demand, &mut current_bulk);
                         if !bulk {
                             sync_driver_compiler_priority(false);
@@ -2457,6 +2472,17 @@ mod tests {
         assert!(!leaves(15, 12, true));
         assert!(leaves(15, 12, false));
         assert!(!leaves(11, 12, false));
+    }
+
+    #[test]
+    fn demand_burst_defaults_on_and_only_explicit_off_disables() {
+        assert!(parse_demand_burst(None));
+        assert!(parse_demand_burst(Some("1")));
+        assert!(parse_demand_burst(Some("on")));
+        assert!(!parse_demand_burst(Some("0")));
+        assert!(!parse_demand_burst(Some("off")));
+        assert!(!parse_demand_burst(Some(" FALSE ")));
+        assert!(!parse_demand_burst(Some("no")));
     }
 
     #[test]
