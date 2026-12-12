@@ -198,7 +198,22 @@ pub(crate) fn disable_shared() {
     }
 }
 
-fn shared_copies() -> bool {
+/// Whether fed-heap buffers ([`crate::host::Host::fed_buffer`]) may live
+/// in system memory: the same env-and-card decision as [`shared_copies`],
+/// except that a refused owned placement does not turn it off — the fed
+/// placement has its own fallback to a card heap.
+pub(crate) fn fed_shared() -> bool {
+    static FED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FED.get_or_init(|| {
+        let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
+        shared_copies_for(
+            std::env::var("LARP_SHARED_COPIES").ok().as_deref(),
+            physical,
+        )
+    })
+}
+
+pub(crate) fn shared_copies() -> bool {
     static SHARED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     !SHARED_OFF.load(Relaxed)
         && *SHARED.get_or_init(|| {
