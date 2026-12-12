@@ -1388,6 +1388,72 @@ fn presents_landed(last: u64) {
     }
 }
 
+/// One present handed to the async presenter thread (`LARP_ASYNC_PRESENT=1`,
+/// XeSS frame generation only): the XeSS swap chain's pacing can hold the
+/// presenting (title) thread inside `Present` for most of a frame interval
+/// (measured ~37 ms of a ~73 ms frame), serializing the next frame's
+/// recording behind pacing. The presenter thread owns every `Present` call
+/// in queue order (channel depth 2 is the backpressure); the title thread
+/// only enqueues.
+struct PresentJob {
+    chain: IDXGISwapChain3,
+    sync_interval: u32,
+    flags: DXGI_PRESENT,
+    xefg: bool,
+    flown: u64,
+    air: u64,
+    called: std::time::Instant,
+}
+
+fn async_present_setting(v: Option<&str>) -> bool {
+    matches!(
+        v.map(|s| s.trim().to_ascii_lowercase()).as_deref(),
+        Some("1" | "on" | "true")
+    )
+}
+
+fn async_present_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        async_present_setting(std::env::var("LARP_ASYNC_PRESENT").ok().as_deref())
+    })
+}
+
+fn present_sender() -> Option<std::sync::mpsc::SyncSender<PresentJob>> {
+    static SENDER: OnceLock<Option<std::sync::mpsc::SyncSender<PresentJob>>> = OnceLock::new();
+    SENDER
+        .get_or_init(|| {
+            if !async_present_on() {
+                return None;
+            }
+            let (tx, rx) = std::sync::mpsc::sync_channel::<PresentJob>(2);
+            let spawned = std::thread::Builder::new().name("larp-present".into()).spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let t0 = std::time::Instant::now();
+                    if job.xefg {
+                        crate::xefg::before_present();
+                    }
+                    presented(unsafe { job.chain.Present(job.sync_interval, job.flags) });
+                    note_hitch_us(HITCH_PRESENT, t0.elapsed().as_micros() as u64);
+                    if job.xefg {
+                        crate::xefg::after_present();
+                    }
+                    if job.flown != 0 {
+                        present_ahead(job.flown, job.air, job.called.elapsed());
+                    }
+                }
+            });
+            match spawned {
+                Ok(_) => {
+                    tracing::info!("presents: async presenter thread (LARP_ASYNC_PRESENT)");
+                    Some(tx)
+                }
+                Err(_) => None,
+            }
+        })
+        .clone()
+}
+
 /// For the frame-rate line: [`PresentsAhead`].
 fn presents_ahead_line() {
     let mut p = presents_ahead();
@@ -14898,18 +14964,36 @@ impl Host {
             {
                 let _zone = larp_tracy::zone!("swap chain Present");
                 let called = std::time::Instant::now();
-                if xefg {
-                    crate::xefg::before_present();
-                }
                 let (sync_interval, flags) = present_params();
-                let present_t0 = std::time::Instant::now();
-                presented(p.swap_chain.Present(sync_interval, flags));
-                note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
-                if xefg {
-                    crate::xefg::after_present();
-                }
-                if flown != 0 {
-                    present_ahead(flown, air, called.elapsed());
+                // Async presenter (XeSS only, opt-in): the pacing block
+                // moves to its own thread; send blocks only when it is
+                // more than the channel depth behind.
+                let handed_off = xefg
+                    && present_sender().is_some_and(|tx| {
+                        tx.send(PresentJob {
+                            chain: p.swap_chain.clone(),
+                            sync_interval,
+                            flags,
+                            xefg,
+                            flown,
+                            air,
+                            called,
+                        })
+                        .is_ok()
+                    });
+                if !handed_off {
+                    if xefg {
+                        crate::xefg::before_present();
+                    }
+                    let present_t0 = std::time::Instant::now();
+                    presented(p.swap_chain.Present(sync_interval, flags));
+                    note_hitch_us(HITCH_PRESENT, present_t0.elapsed().as_micros() as u64);
+                    if xefg {
+                        crate::xefg::after_present();
+                    }
+                    if flown != 0 {
+                        present_ahead(flown, air, called.elapsed());
+                    }
                 }
             }
             p.meter.frame(p.hwnd);
@@ -16684,6 +16768,17 @@ fn plan_group_actions(ends: &[usize]) -> impl Iterator<Item = GroupAction> + '_ 
 #[cfg(test)]
 mod group_plan_tests {
     use super::*;
+
+    #[test]
+    fn async_present_defaults_off_and_needs_an_explicit_on() {
+        assert!(!async_present_setting(None));
+        assert!(!async_present_setting(Some("")));
+        assert!(!async_present_setting(Some("0")));
+        assert!(!async_present_setting(Some("auto")));
+        assert!(async_present_setting(Some("1")));
+        assert!(async_present_setting(Some(" on ")));
+        assert!(async_present_setting(Some("TRUE")));
+    }
 
     #[test]
     fn fenced_repeated_and_individually_timed_lists_cannot_take_following_maintenance() {
