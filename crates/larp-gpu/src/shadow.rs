@@ -2473,7 +2473,7 @@ impl Shadow {
     /// the copies of memory the GPU owns.
     fn fed_copy(start: u64, len: u64) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
-<let host = host()?;
+let host = host()?;
         // `LARP_HEAP_DIRECT=1` (opt-in, default off): in card memory the CPU
         // maps, announcements written in place (`crate::heapfeed`); else, or
         // where that cannot be had, the card's own memory fed through the
@@ -2495,7 +2495,7 @@ impl Shadow {
         *shadow.watched.get_mut() = NOT_WATCHED;
         shadow.owned = true;
         shadow.fed = true;
-<shadow.lines = Some(Lines { heap, bytes: size, mapped, made: Mutex::new(Vec::new()), shared });
+        shadow.lines = Some(Lines { heap, bytes: size, mapped, made: Mutex::new(Vec::new()), shared });
         Some(shadow)
     }
 
@@ -5759,6 +5759,7 @@ fn heap_window_buffer(start: u64, len: u64) -> Option<(ID3D12Resource, *mut u8, 
         made: Mutex::new(Vec::new()),
         // Not the fed heap: never written in place by `LARP_HEAP_DIRECT`.
         mapped: 0,
+        shared: false,
     };
     Some((buffer, data.cast::<u8>(), Some(lines)))
 }
