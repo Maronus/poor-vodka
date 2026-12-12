@@ -1007,16 +1007,40 @@ mod dyn_lod {
         high: f32,
         min: f32,
         max: f32,
+        /// Also step crowd/traffic density once the scale is floored
+        /// (`LARP_DYN_DENSITY=0` turns just this off).
+        density: bool,
     }
 
     struct Gov {
         scale: f32,
+        density: f32,
         last: Option<Instant>,
         start: Option<Instant>,
         frames: u32,
         /// Frame durations (seconds) counted in the current window.
         samples: Vec<f32>,
         changes: u32,
+    }
+
+    /// The density currently handed to `population` (1.0: untouched).
+    static DENSITY_APPLIED: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(1.0f32.to_bits());
+
+    /// Whether `density` differs from the last one applied; records it.
+    pub(super) fn density_changed(density: f32) -> bool {
+        DENSITY_APPLIED.swap(density.to_bits(), std::sync::atomic::Ordering::Relaxed)
+            != density.to_bits()
+    }
+
+    fn density_on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| {
+            !matches!(
+                std::env::var("LARP_DYN_DENSITY").ok().as_deref().map(str::trim),
+                Some("0" | "off" | "false" | "no")
+            )
+        })
     }
 
     static GOV: Mutex<Option<Gov>> = Mutex::new(None);
@@ -1027,7 +1051,7 @@ mod dyn_lod {
             if let Ok(text) = std::env::var("LARP_DYN_LOD") {
                 let v: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
                 let c = match v.as_slice() {
-                    [low, high, min, max] => Config { low: *low, high: *high, min: *min, max: *max },
+                    [low, high, min, max] => Config { low: *low, high: *high, min: *min, max: *max, density: density_on() },
                     _ => {
                         tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 18,21,0.5,0.75); off");
                         return None;
@@ -1045,7 +1069,7 @@ mod dyn_lod {
             }
             let physical = larp_gpu::cardmem::adapter_memory();
             (physical != 0 && physical < (6 << 30)).then(|| {
-                let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75 };
+                let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75, density: density_on() };
                 tracing::info!(
                     low = c.low, high = c.high, min = c.min, max = c.max, physical_mb = physical >> 20,
                     "dynamic draw distance scale: on (auto under 6 GiB)"
@@ -1066,6 +1090,32 @@ mod dyn_lod {
             1.05
         } else {
             1.0
+        }
+    }
+
+    /// One decision at `fps`: draw scale first (it is the cheaper lever
+    /// visually), crowd/traffic density once the scale is floored and
+    /// frames still undershoot; density recovers before the scale rises
+    /// again. Density is clamped to [0.25, 1.0] (never above the title's
+    /// own default), and stays at 1.0 when `c.density` is off.
+    fn decide(scale: f32, density: f32, fps: f32, c: &Config) -> (f32, f32) {
+        let step = step_for(fps, c.low, c.high);
+        if step < 1.0 {
+            if scale > c.min + 1e-4 {
+                ((scale * step).max(c.min), density)
+            } else if c.density {
+                (scale, (density * 0.85).max(0.25))
+            } else {
+                (scale, density)
+            }
+        } else if step > 1.0 {
+            if density < 1.0 {
+                (scale, (density * 1.18).min(1.0))
+            } else {
+                ((scale * step).min(c.max), density)
+            }
+        } else {
+            (scale, density)
         }
     }
 
@@ -1100,13 +1150,13 @@ mod dyn_lod {
         (median > 0.0).then_some(1.0 / median)
     }
 
-    /// One frame of the world: the scale to hold from now on, when a
-    /// decision was made (`None` between decisions or when off).
-    pub(super) fn tick() -> Option<f32> {
+    /// One frame of the world: the `(scale, density)` to hold from now
+    /// on, when a decision was made (`None` between decisions or when off).
+    pub(super) fn tick() -> Option<(f32, f32)> {
         let c = config()?;
         let now = Instant::now();
         let mut slot = GOV.lock().unwrap_or_else(|e| e.into_inner());
-        let g = slot.get_or_insert_with(|| Gov { scale: c.max, last: None, start: None, frames: 0, samples: Vec::new(), changes: 0 });
+        let g = slot.get_or_insert_with(|| Gov { scale: c.max, density: 1.0, last: None, start: None, frames: 0, samples: Vec::new(), changes: 0 });
         let prev = g.last;
         let gap = prev.is_none_or(|last| now.duration_since(last) > GAP);
         g.last = Some(now);
@@ -1129,34 +1179,30 @@ mod dyn_lod {
         g.start = Some(now);
         g.frames = 0;
         g.samples.clear();
-        let was = g.scale;
-        let step = step_for(fps, c.low, c.high);
-        let next = if step < 1.0 {
-            (was * step).max(c.min)
-        } else if step > 1.0 {
-            (was * step).min(c.max)
-        } else {
-            was
-        };
-        if (next - was).abs() > 1e-4 {
+        let (was, was_density) = (g.scale, g.density);
+        let (next, next_density) = decide(was, was_density, fps, &c);
+        if (next - was).abs() > 1e-4 || (next_density - was_density).abs() > 1e-4 {
             g.scale = next;
+            g.density = next_density;
             g.changes += 1;
             if g.changes <= 30 || g.changes % 25 == 0 {
                 tracing::info!(
                     fps = format_args!("{fps:.1}"),
                     from = format_args!("{was:.3}"),
                     to = format_args!("{next:.3}"),
+                    density_from = format_args!("{was_density:.2}"),
+                    density_to = format_args!("{next_density:.2}"),
                     changes = g.changes,
                     "dynamic draw distance scale"
                 );
             }
         }
-        Some(g.scale)
+        Some((g.scale, g.density))
     }
 
     #[cfg(test)]
     mod tests {
-        use super::{nearest, step_for};
+        use super::{Config, decide, nearest, step_for};
 
         #[test]
         fn step_for_steps_down_harder_far_under_the_band() {
@@ -1174,6 +1220,29 @@ mod dyn_lod {
             assert!((fps - 50.0).abs() < 0.1);
             assert_eq!(super::median_fps(&[]), None);
             assert_eq!(super::median_fps(&[0.0]), None);
+        }
+
+        #[test]
+        fn decide_spends_density_only_at_the_scale_floor() {
+            let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75, density: true };
+            // Under the band with scale left: scale moves, density stays.
+            assert_eq!(decide(0.75, 1.0, 10.0, &c), (0.5625, 1.0));
+            // Floored and still under: density steps down, scale stays.
+            let (s, d) = decide(0.5, 1.0, 10.0, &c);
+            assert_eq!(s, 0.5);
+            assert!((d - 0.85).abs() < 1e-6);
+            // Density never below the 0.25 floor.
+            assert_eq!(decide(0.5, 0.27, 10.0, &c).1, 0.25);
+            // Over the band: density recovers before the scale rises.
+            let (s, d) = decide(0.5, 0.85, 30.0, &c);
+            assert_eq!(s, 0.5);
+            assert_eq!(d, 1.0);
+            assert_eq!(decide(0.5, 1.0, 30.0, &c), (0.525, 1.0));
+            // In band: nothing moves.
+            assert_eq!(decide(0.6, 0.7, 19.5, &c), (0.6, 0.7));
+            // Density off: floored scale stays put.
+            let off = Config { density: false, ..c };
+            assert_eq!(decide(0.5, 1.0, 10.0, &off), (0.5, 1.0));
         }
 
         #[test]
@@ -1209,19 +1278,40 @@ mod dyn_lod {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
-    if let Some(scale) = dyn_lod::tick() {
-        let mut guard = state();
-        if let Some(s) = guard.as_mut()
-            && let Some(o) = s.opts.iter_mut().find(|o| o.def.target == Target::DrawScale)
-            && o.env.is_none()
-            && o.wanted.is_none()
+    if let Some((scale, density)) = dyn_lod::tick() {
+        let mut apply_density: Option<f32> = None;
         {
-            let values: Vec<f64> = o.def.choices.iter().map(|c| c.value).collect();
-            let idx = dyn_lod::nearest(&values, scale);
-            if o.running != Some(idx) && o.queued != Some(Some(idx)) {
-                o.queued = Some(Some(idx));
-                QUEUED.store(true, Ordering::Release);
+            let mut guard = state();
+            if let Some(s) = guard.as_mut() {
+                if let Some(o) = s.opts.iter_mut().find(|o| o.def.target == Target::DrawScale)
+                    && o.env.is_none()
+                    && o.wanted.is_none()
+                {
+                    let values: Vec<f64> = o.def.choices.iter().map(|c| c.value).collect();
+                    let idx = dyn_lod::nearest(&values, scale);
+                    if o.running != Some(idx) && o.queued != Some(Some(idx)) {
+                        o.queued = Some(Some(idx));
+                        QUEUED.store(true, Ordering::Release);
+                    }
+                }
+                // Density follows the governor only where neither the file
+                // nor the environment already fixed it (as with draw scale).
+                let free = |t: Target| {
+                    s.opts
+                        .iter()
+                        .find(|o| o.def.target == t)
+                        .is_none_or(|o| o.env.is_none() && o.wanted.is_none())
+                };
+                if free(Target::CrowdDensity) && free(Target::TrafficDensity) {
+                    apply_density = Some(density);
+                }
             }
+        }
+        if let Some(d) = apply_density
+            && dyn_lod::density_changed(d)
+        {
+            crate::population::set_crowd(Some(d));
+            crate::population::set_traffic(Some(d));
         }
     }
     if !QUEUED.load(Ordering::Acquire) {
