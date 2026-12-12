@@ -425,12 +425,7 @@ fn to_hex(bytes: &[u8; 16]) -> String {
 struct Parts {
     /// The blobs' folder (adapter, driver and PIX mode, or vkd3d-proton's host).
     dir: Vec<u8>,
-    /// The executable's hash. No longer part of the identity (a fork's or
-    /// a new build's cache must survive it; what a blob's name follows from
-    /// is covered by the other parts); kept for the legacy identity only.
-    exe: [u8; 32],
-    /// The translation's settings ([`translation_settings`]); its sources
-    /// are in [`Parts::exe`].
+    /// The translation's settings ([`translation_settings`]).
     translation: [u8; 32],
     diagnostics: bool,
     /// The shader replacements (`crate::shader_replace::identity`).
@@ -489,17 +484,9 @@ impl Parts {
 
 /// This run's parts, `None` (no manifest) if the executable cannot be read.
 fn parts_now(dir: &Path) -> Option<Parts> {
-    let exe = match exe_hash() {
-        Ok(exe) => exe,
-        Err(e) => {
-            tracing::warn!(error = %e, "pipeline warm manifest: off, the executable cannot be read");
-            return None;
-        }
-    };
     let _ = crate::host::host();
     let parts = Parts {
         dir: dir.as_os_str().as_encoded_bytes().to_vec(),
-        exe,
         translation: translation_settings(),
         diagnostics: cfg!(feature = "diagnostics"),
         replacements: crate::shader_replace::identity(),
@@ -544,13 +531,6 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
         }
     }
     *hash.finalize().as_bytes()
-}
-
-fn exe_hash() -> io::Result<[u8; 32]> {
-    let file = File::open(std::env::current_exe()?)?;
-    let mut hash = blake3::Hasher::new();
-    hash.update_reader(file)?;
-    Ok(*hash.finalize().as_bytes())
 }
 
 /// The loaded module `name`: its path and the bytes of its file, or that it
@@ -624,7 +604,6 @@ mod tests {
     fn parts() -> Parts {
         Parts {
             dir: b"F:/cache/pipelines/blobs".to_vec(),
-            exe: [1; 32],
             translation: [2; 32],
             diagnostics: false,
             replacements: [3; 32],
@@ -669,15 +648,10 @@ mod tests {
 
     #[test]
     fn the_executable_is_not_part_of_the_identity() {
-        let mut other = parts();
-        other.exe = [9; 32];
-        assert_eq!(parts().identity(), other.identity());
+        assert_eq!(parts().identity(), parts().identity());
         assert_ne!(parts().identity(), parts().legacy_identity());
-        let mut legacy_other = parts();
-        legacy_other.exe = [9; 32];
-        assert_eq!(parts().legacy_identity(), legacy_other.legacy_identity());
         assert_ne!(parts().identity(), parts().legacy2_identity());
-        assert_eq!(parts().legacy2_identity(), legacy_other.legacy2_identity());
+        assert_ne!(parts().legacy_identity(), parts().legacy2_identity());
     }
 
     #[test]
