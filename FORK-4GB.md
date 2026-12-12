@@ -96,6 +96,8 @@ walking street), so treat cross-run comparisons as indicative.
 | v10 on Vodka v0.6.1 + demand-burst workers (walking) | fork rebased to v0.6.1; while a title thread waits on a pipeline, all steady compile workers drain at normal priority (was: 2-3 capped, below-normal). Only 3 stalls >50 ms in the whole run (max 208 ms) vs 1,663 (max 2.4 s) in the earlier cold-cache run | 15.5 med | ~21 | ~5,550 | 30.8 |
 | v10 + `LARP_HEAP_DIRECT=1` (walking) | fed heap in CPU-mapped card memory, announcements written in place: prep halves (7.5 -> 3.5 ms) even at +50% draws; heavier scene run, fps not comparable | 13.3 in heavier scene | ~24 | ~8,450 | 26.4 |
 | v10 + `LARP_HEAP_DIRECT=1` replicate (walking) | prep effect did not replicate (6.0 med, 7.5 second-half); 42 stalls (max 524 ms, heavier/newer area) vs 3 at baseline; rejected, stays at upstream default off | 14.1 med | ~21 | ~6,220 | 28.2 |
+| v11 FG off (walking) | XeSS pacing's ~40 ms Present block collapses to 0.7 ms but reappears as GPU-fence wait (32 ms): native fps unchanged (14.4 vs 15.5), displayed halves. Frame production, not pacing, is the cost. FG stays on in the profile; off trades smoothness for lower delay at equal native fps | 14.4 med | ~19 med (30 second-half) | ~5,640 | = native |
+| v11 demand-burst gate | `LARP_DEMAND_BURST=0` restores pre-fix caps/priority (default on); runtime-only for manifest identity. Unit test added | — | — | — | — |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
