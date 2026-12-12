@@ -600,8 +600,9 @@ fn set_enabled(api: &Api, r: &mut Running, on: bool) {
 }
 
 /// Right before the present call: the frame's id handed to the swap chain.
-pub(crate) fn before_present() {
-    let running = held();
+/// The lock is the caller's ([`present_begin`]): held across `Present` so
+/// the next frame's `tag` cannot race Intel's in-flight present.
+fn before_present_locked(running: &Option<Running>) {
     // Not running: nothing to load (the loader's "not loaded" line is for a run that asked).
     let Some(r) = running.as_ref() else { return };
     let Some(api) = api() else { return };
@@ -613,9 +614,39 @@ pub(crate) fn before_present() {
     }
 }
 
+pub(crate) fn before_present() {
+    let running = held();
+    before_present_locked(&running);
+}
+
 /// Right after the present call: what the present showed.
 pub(crate) fn after_present() {
     let mut running = held();
+    after_present_locked(&mut running);
+}
+
+/// Intel's lock held across one present (wave1 spike): the async presenter
+/// thread holds this from [`present_begin`] through the `Present` call to
+/// [`present_end`], so the submitting thread's next `tag` waits for Intel
+/// to finish this present instead of racing it. `None` when XeSS FG is not
+/// running (plain chain present, no lock needed).
+pub(crate) struct PresentLock<'a>(std::sync::MutexGuard<'a, Option<Running>>);
+
+pub(crate) fn present_begin() -> Option<PresentLock<'static>> {
+    let running = held();
+    if running.is_none() || api().is_none() {
+        return None;
+    }
+    before_present_locked(&running);
+    Some(PresentLock(running))
+}
+
+pub(crate) fn present_end(lock: PresentLock<'_>) {
+    let PresentLock(mut running) = lock;
+    after_present_locked(&mut running);
+}
+
+fn after_present_locked(running: &mut Option<Running>) {
     let Some(r) = running.as_mut() else { return };
     let Some(api) = api() else { return };
     let mut status = PresentStatus::default();
