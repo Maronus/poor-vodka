@@ -107,6 +107,7 @@ walking street), so treat cross-run comparisons as indicative.
 | wandering-walk proxy for city load (v12) | open-loop veering script (`menu-script-heavy.txt`): avatar stayed in light areas (draws p50 4,000, max 5,131, no frames ≥6,000), fps 17.5 med, 0 stalls, density floored at 0.25. Automation cannot reproduce city traffic; that validation needs a human drive on v12 | 17.5 med | ~21 | ~4,000 | ~35 |
 | user city drive on v12 (human, ~42 min log) | density governor engaged in traffic (min 0.25) and recovered to 0.73 in light areas; heavy-draw (≥6,000) frames median 11.9 fps; 42 stalls max 620 ms (~1/min, first-visit zones). User: stable, no stutter, some flicker/noise, delay improved but still noticeable | 13.8 med (p10 11.2) | ~23 | ~3,740 med | ~27 |
 | v13 density floor 0.10 (walking smoke) | floor reached in-scene (34 decisions, min 0.10); heavy-draw bucket 13.6 fps (heavier scene than v12 smokes); 4 stalls max 301 ms. Sharpening 0.15 in profile for the flicker/noise judgement (human-only) | 15.5 med | ~20 | ~3,900 med | ~31 |
+| v14 on Vodka v0.6.3 (walking smoke) | rebase: upstream shared-heap path merged with our <6 GiB policy; sharpening 0.1 now registers (0.15 was silently ignored by the discrete-step parser). Card memory still spills: end card 4,806 MB vs budget 2,914, no_room 6,510 in 10 min | 16.2 med | ~20 | ~2,940 med | ~32 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
