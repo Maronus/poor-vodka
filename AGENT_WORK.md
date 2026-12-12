@@ -54,3 +54,9 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - No credible alternative beats Vodka on 3050-4GB today: LarpCity (sibling, same lineage; headline 4GB fix already in our base), VIctory-LITE (technique donor), Tequila (Vodka fork tuned for 16GB), VCStore (~1fps on 4090, idea donor), ReCity (pre-boot, Vulkan recomp, years out), ScarLight (Linux/RADV), no native PC build (single-source, unconfirmed).
 - **Verdict: Track A+** — stay on Vodka fork; cherry-pick env-gated, one at a time: LarpCity `f0a37ea` pager WDDM-local-budget floor (M, first) -> `c9d026b` PresentX wait scoping (S) -> `62cdad9` HostList/TLS lock reduction (M) -> `7b84ad1` fed-heap early send (M, careful) -> Tequila switches `LARP_THIN_LARGEST_FIRST`, `LARP_RT_BATCH_COPIES`, `LARP_MIP_HEAP_INDEX` (S each) -> VIctory-LITE mip-dim cap + barrier coalescing (M). All GPL-3.0 compatible. Track B/C deferred with written triggers; ReCity = monitor only.
 - Flags: third-party perf claims unverified (not benchmarked here); Tequila exact diff not enumerated; VIctory-LITE skip-hashes unverified against Vodka hash space; Take-Two DMCA risk applies to all candidates.
+
+## Spike status (wave1-quickwins worktree)
+- 1c629b4 demand-burst wakeup + pressure-exceed (env-gated): built, tested (425 pass), deployed, regression-checked vs v19 control. Pressure arm inconclusive in walking (never triggers); needs city drive with gate on.
+- 73a347d async-presenter lock fix: REJECTED by measurement (failures 0 but Present 105-154ms, 9.2fps). Code stays gated behind LARP_ASYNC_PRESENT (default off); sync path verified neutral.
+- DLSS-G retest: REJECTED (present 0.9ms but prep 11.1/thin 7.7/GPU 31.9ms, SL allocates 4018MB over budget).
+- Next: LARP_CARD_TIMES=1 pass profiling (release build, no diagnostics needed) -> pass-shed spike design; cherry-pick 62cdad9 assessment; SUBMIT_AHEAD env A/B queued.

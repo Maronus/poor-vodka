@@ -31,6 +31,8 @@ Max two attempts per hypothesis without new evidence.
 - DLSS-G via Streamline (controlled retest, static scene, card-budget 2600): Streamline engages (it was never broken — XeSS selection skips init by policy, host.rs:1856). `present_ms` collapses 40→0.9 ms but prep 11.1 ms, thin_wait 7.7 ms, GPU 31.9 ms, Streamline allocates 4018 MB over its WDDM budget. Net worse than XeSS. REJECTED (again); proves frame is pipeline-depth-bound — waits relocate, only work cuts count.
 - MFG-Unlocker-off XeSS arm: zero mentions/failures change; present_ms unchanged. Unlocker taxes nothing measurable; profile unchanged.
 - Pressure-exceed gate (wave1 spike): never triggered in walking (level capped 2, refused=0) — needs city refusal pressure; default-off, unit-tested, pending user city test.
+- Async presenter, lock-fixed (spike/wave1-quickwins 73a347d): generation failures 20→0 (race was real: `before_present` dropped the lock, next `tag` raced Intel's Present), BUT Present() balloons 40→105–154 ms (Intel generation needs next frame's tags; serializing tag behind Present stalls the pipeline): 9.2 fps vs 13.8 baseline. REJECTED in both forms. Sync path (lock held on same thread) regression-checked neutral; async stays env-gated off.
+- Demand-burst wakeup fix + pressure-exceed gate (spike 1c629b4, deployed AF8D1050 incl. async code gated off): cargo test 425 pass; v19-control smoke confirms no prep regression (scene variance had mimicked one). Pressure gate untriggered in walking (refused=0) — pending city test with LARP_PRESSURE_EXCEED=1.
 - Governor band raise 20,23→23,26: studied via `decide()` — inert in deep
   heavy scenes, slower recovery only. Not run.
 
