@@ -7,7 +7,7 @@ run game benchmarks concurrently.
 ## Wave 1 (launched 2026-12-12, read-only audits)
 | Role | Scope | Status |
 |---|---|---|
-| CPU/Runtime | thin lists, pipeline workers, placement, present thread | running |
+| CPU/Runtime | thin lists, pipeline workers, placement, present thread | **done** — see findings below |
 | GPU/Present | Streamline init failure, XeSS Present mechanism, blit-decoupled present feasibility | **done** — see findings below |
 | VRAM/Memory | pool accounting vs physical, no_room costs, lifetime/fragmentation | **done** — see findings below |
 | Independent Research | upstream Vodka/LARP latest, ReCity et al., Track B/C credibility | running |
@@ -42,3 +42,9 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - Exact tail metrics now computable from existing logs (`tail_stats.py`): thin4b 1% low 11.6 / 0.1% low 7.9 fps vs host median 18.2; deferauto ranks 2nd by median but 4th by 1% low (7.8, 181 frames >100ms). Keep LARP_HITCH_MS=65.
 - Past FORK rows resting on walking-only evidence are reclassified as hypotheses (band +0.6, density no-benefit, thin-4 9k+ magnitude, preset-L driving flicker). City claims need bucket-matched replicates + human fixed-route drives (logs now teed by launcher).
 - Improved proxy queued: rotating-camera walking script (menu-script-rotate.txt) + scouted vehicle boarding protocol; discard rules pre-registered (screenshots + copies/frame signature).
+
+## Wave-1 findings (CPU/Runtime audit, 2026-12-12)
+- Placement module is inert-by-design on this symmetric 16T CPU (nothing binds; frame/background thread registration never happens). FTZ/DAZ on title threads is the real banked win. Not recommended: custom affinity partitioning (thin=4 evidence points at runnable-thread count, not LP choice).
+- **Demand-burst wakeup bug (code-proven):** entering `wait_for` (IN_WAIT 0->1) does not notify parked workers; a single notify_one can be consumed by a worker that then declines (demand still 0), leaving workers 3-5 asleep while the title thread compiles inline. Fix: notify_all on 0->1 transition + priority re-sync after `next()` returns before `make()`.
+- Untested env paths with telemetry already in place: `LARP_SUBMIT_AHEAD=1` (prep overlap, own 5s line), `LARP_IN_WORLD_PIPELINE_WORKERS=3`, `LARP_OPT_RELEASE_HELD=1`, `LARP_THIN_PRIORITY=normal`. Prep-mechanism arms ARE validly measured by the walking proxy (unlike city-fps arms).
+- Spike queue: (a) demand-burst wakeup fix (code, worktree wave1-quickwins), (b) VRAM R1 pressure-exceed gate (env-gated, same worktree, A/B without rebuild), (c) SUBMIT_AHEAD smoke A/B.
