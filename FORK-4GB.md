@@ -57,12 +57,13 @@ spill card memory into shared memory and starve streamed texture loads.
    to the card-heap UAV path on any refusal. Unlike item 1's owned
    copies — which the breaker disables after the first refused UAV
    placement — fed buffers are the copy class that can actually live in
-   system memory, at the cost of GPU reads over the bus. Measured
-   regression (static-scene GPU time roughly tripled), so fed sharing is
-   now opt-in only via `LARP_SHARED_COPIES=1`; auto leaves fed buffers
-   on the card. Known limitation: line placements into a shared fed
-   heap still request unordered access and fail — another reason the
-   default is off.
+   system memory, at the cost of GPU reads over the bus. Direct
+   comparison showed no benefit (fed-on and fed-off static runs both
+   ~5.2 fps under the changed scene conditions), and line placements
+   into a shared heap initially failed on the unordered-access flag
+   (now routed through the same flagless creation). Fed sharing is
+   therefore opt-in only via `LARP_SHARED_COPIES=1`; auto leaves fed
+   buffers on the card.
 
 Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
@@ -83,14 +84,53 @@ walking street), so treat cross-run comparisons as indicative.
 | Ultra perf + floor 0.35 (walk) | rejected | 7.4 | ~110 | 4,505 | — |
 | MVFG/DLSS-G arm (static) | rejected: GPU ~180 ms | 4.7 | ~180 | 5,600 | ~9.4 |
 | floor 0.25 (static) | rejected: near LODs cost more per draw | 5.1 | ~90 | 4,956 | 10.1 |
+| fed upload on (static) | confounded by scene change | 5.2 | ~87 | 5,606 | 10.0 |
+| fed upload off, v7 (static) | same scene class as fed-on | 5.2 | ~87 | 5,606 | 10.0 |
+| RT-off replicate, v8 (static) | fed off, line-placement fix in | 12.6–12.9 | ~31 | ~5,740 | 24.7 |
+| RT-off + median governor (walking) | v9, stick-walk script | 12.9 settled end | ~30 | ~5,200 | 28.5 |
+| governor floor 0.35 + perf (walking) | no better than floor 0.5 | 12.9 | ~30 | ~6,400 | ~25.8 |
+| crowd/traffic density 50% (walking) | no benefit | 11.5 | ~35 | ~7,730 | ~23 |
+| async compute on (walking) | neutral, reverted to default | 13.3 | ~28 | ~5,670 | 26.7 |
+| 30-min soak (walking, final profile) | stable, no collapse; end segment fastest (lighter area + governor recovery) | 15.2 med, 15.7 end | ~25 | ~3,950 | 31.0 |
+| VRS on (walking) | neutral, reverted to default | ~15.5 settled end | ~25 | ~3,700 | ~31 |
+| v10 on Vodka v0.6.1 + demand-burst workers (walking) | fork rebased to v0.6.1; while a title thread waits on a pipeline, all steady compile workers drain at normal priority (was: 2-3 capped, below-normal). Only 3 stalls >50 ms in the whole run (max 208 ms) vs 1,663 (max 2.4 s) in the earlier cold-cache run | 15.5 med | ~21 | ~5,550 | 30.8 |
+| v10 + `LARP_HEAP_DIRECT=1` (walking) | fed heap in CPU-mapped card memory, announcements written in place: prep halves (7.5 -> 3.5 ms) even at +50% draws; heavier scene run, fps not comparable | 13.3 in heavier scene | ~24 | ~8,450 | 26.4 |
+| v10 + `LARP_HEAP_DIRECT=1` replicate (walking) | prep effect did not replicate (6.0 med, 7.5 second-half); 42 stalls (max 524 ms, heavier/newer area) vs 3 at baseline; rejected, stays at upstream default off | 14.1 med | ~21 | ~6,220 | 28.2 |
+| v11 FG off (walking) | XeSS pacing's ~40 ms Present block collapses to 0.7 ms but reappears as GPU-fence wait (32 ms): native fps unchanged (14.4 vs 15.5), displayed halves. Frame production, not pacing, is the cost. FG stays on in the profile; off trades smoothness for lower delay at equal native fps | 14.4 med | ~19 med (30 second-half) | ~5,640 | = native |
+| v11 demand-burst gate | `LARP_DEMAND_BURST=0` restores pre-fix caps/priority (default on); runtime-only for manifest identity. Unit test added | — | — | — | — |
+| DLSS Quality + sharpening 0.3 (walking, v11) | user's flicker/noise complaint: 480p internal vs 360p. No measurable cost in this run (scene variance ±), kept | 15.9 med | ~20 | ~5,540 | 31.4 |
+| v12 density-coupled governor (walking) | at the 0.5 scale floor the governor steps crowd+traffic density to 0.25 and holds; draws unchanged in this low-ambient scene, no harm; targeted at city traffic load. `LARP_DYN_DENSITY=0` opts out; file/env-fixed densities are left alone | 16.4 med | ~19 | ~5,550 | ~32 |
+| FSR FG 2x instead of XeSS (walking) | present block does not move to Present (0.0 ms) but to gpu_wait (35.7 ms); native fps same, GPU +15 ms, prep +4 ms. XeSS FG stays | 15.6 med | ~34 | ~5,880 | ~31 |
+| aggressive governor band `20,23,0.35,0.75` (walking, v12) | scale floors at 0.35, density at 0.25; +0.6 fps over the 18,21,0.5 band, adopted into the launch profile | 17.0 med | ~19 | ~5,440 | ~34 |
+| 30-min soak, final v12 profile (walking) | stable: fps thirds 16.5 -> 15.0 -> 14.9 (arrival transient then plateau, not decay), governor only 17 changes in 30 min (scale 0.35 / density 0.25 held, no oscillation), card-memory pools flat, 0 stalls, 0 frames with GPU >100 ms | 15.1 med | ~23 | ~5,430 | ~30 |
+| Ultra Quality upscaling (walking, v12) | 554p internal in a light-draws run (4,050): fps only matched the Quality runs at 5,440 draws, so per-draw cost is higher; reverted to Quality for worst-case (city) headroom | 16.4 med | ~23 | ~4,050 | ~33 |
+| wandering-walk proxy for city load (v12) | open-loop veering script (`menu-script-heavy.txt`): avatar stayed in light areas (draws p50 4,000, max 5,131, no frames ≥6,000), fps 17.5 med, 0 stalls, density floored at 0.25. Automation cannot reproduce city traffic; that validation needs a human drive on v12 | 17.5 med | ~21 | ~4,000 | ~35 |
+| user city drive on v12 (human, ~42 min log) | density governor engaged in traffic (min 0.25) and recovered to 0.73 in light areas; heavy-draw (≥6,000) frames median 11.9 fps; 42 stalls max 620 ms (~1/min, first-visit zones). User: stable, no stutter, some flicker/noise, delay improved but still noticeable | 13.8 med (p10 11.2) | ~23 | ~3,740 med | ~27 |
+| v13 density floor 0.10 (walking smoke) | floor reached in-scene (34 decisions, min 0.10); heavy-draw bucket 13.6 fps (heavier scene than v12 smokes); 4 stalls max 301 ms. Sharpening 0.15 in profile for the flicker/noise judgement (human-only) | 15.5 med | ~20 | ~3,900 med | ~31 |
 
-Final profile: 1280x720 DLSS Performance, XeSS FG 2x, RT directional/local
-shadows off, `LARP_DYN_LOD=18,21,0.5,0.75`, `LARP_LAZY_PIPELINES=1` on cold
-caches, `LARP_SHARED_COPIES=auto`, explicit stream budget 2000 in the
-launcher script. Native 20 sustained was not reached on this hardware;
-best settled native is ~13–15 fps at spawn and ~10.8 fps walking, i.e.
-~21–28 displayed with XeSS FG. The remaining frame time is mostly title
+Run-to-run variance at the spawn scene is large (in-game time of day,
+camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
+the same static config measured 14.6, 13.0 and 12.6 fps on good runs
+and ~5 fps on runs in a heavier scene state. Cross-run comparisons
+below that scale should be read as indicative, not exact.
+
+Final profile: 1280x720 DLSS Quality (sharpening 0.3), XeSS FG 2x, RT
+directional/local shadows off, `LARP_DYN_LOD=20,23,0.35,0.75` (density
+coupled), `LARP_LAZY_PIPELINES=1` on cold caches,
+`LARP_SHARED_COPIES=auto` (breaker-protected), explicit stream budget
+2000 in the launcher script, reflex boost, texture detail 2 levels down.
+Native 20 sustained was not reached on this hardware; best settled
+native walking medians are ~16–17 fps on v12 (v0.6.1 base), i.e.
+~32–34 displayed with XeSS FG. User-reported city driving was ~10 fps
+native before the density-coupled governor (v12); that case needs a
+human drive to validate. The remaining frame time is mostly title
 CPU/waits outside the layer's GPU/prep accounting.
+
+Frame Warp was not testable: it needs `nvngx_latewarp.dll`, which is
+not in the install (only `nvngx_dlss.dll`/`nvngx_dlssd.dll`/
+`nvngx_dlssg.dll`). Upstream describes it as best in first-person at
+high fps without frame generation, so it is not pursued for this
+third-person driving case unless the runtime appears.
 
 Operational notes from the night runs:
 
@@ -99,6 +139,15 @@ Operational notes from the night runs:
   listed pipelines at a few per second. Fixed above (legacy fallbacks
   included); never purge the driver DXCache casually — it forces those
   recompiles.
+- Cold-cache A/B for the demand burst (`LARP_DEMAND_BURST=0`, warm
+  pipeline cache renamed aside) could not be completed through the
+  scripted harness: with no manifest the title sat in the menu/loading
+  compile queue (~700 pipelines being made, draining ~1.6/s) and the
+  fixed-timing pad script never got it in-world. The burst's isolated
+  effect remains supported by mechanism (all steady workers + normal
+  priority only while a title thread waits) and by the pre-fix cold run
+  (1,663 stalls, max 2.4 s) vs post-fix warm runs (≤42, max 524 ms);
+  a driving user's first-visit-to-new-area case is between those.
 - Synthetic key/mouse input (SendKeys/PostMessage) does not drive the
   title's account-picker screen (it reads raw input); the layer's own
   `LARP_INPUT_SCRIPT` pad script does. Medal's F8 clip hotkey likewise
@@ -121,13 +170,13 @@ Vodka carries over).
 
 ## Verification
 
-- `cargo test -p larp-gpu --lib`: 292 passed, 11 ignored (includes new
+- `cargo test -p larp-gpu --lib`: 375 passed, 14 ignored on the v0.6.1 base (includes new
   tests: `shared_copies_default_on_only_under_6_gib`,
   `compile_throttle_covers_card_headroom`,
   `evictable_only_when_kept_idle_and_solely_owned`,
   `the_executable_is_not_part_of_the_identity`, extended
   `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
-- `cargo test -p larp-hle --lib`: 108 passed, 2 ignored (includes the
+- `cargo test -p larp-hle --lib`: 111 passed, 2 ignored on the v0.6.1 base (includes the
   `dyn_lod` step/nearest-choice tests).
 - In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
   compare native fps median/p10, draws, card-memory line, and the
