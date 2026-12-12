@@ -42,6 +42,15 @@ spill card memory into shared memory and starve streamed texture loads.
    one-time legacy fallback for manifests written by stock Vodka v0.5.5.
    `LARP_SHARED_COPIES` is runtime-only for identity purposes.
 
+6. **Dynamic draw-distance governor** (`larp-hle/settings.rs`,
+   `LARP_DYN_LOD=low,high,min,max`). Vodka had no governor; the
+   `draw_scale` pick now follows the frame rate through the existing
+   commit path (`lod_scale`, `grass_lod` and inverse
+   `small_cull_threshold` together), stepping down harder far under the
+   band and recovering slowly above it. Unset: on with `18,21,0.5,0.75`
+   under 6 GiB. Fields fixed by file/env are left alone. Decisions average
+   the window; a median-of-window variant is future work.
+
 Already present in stock Vodka and kept: residency alias-pool priority
 for cards under 10 GiB, pager refusal backoff, commit/RAM compile
 throttle, warm pipeline manifest, auto stream-budget scaling.
@@ -66,6 +75,8 @@ Vodka carries over).
   `evictable_only_when_kept_idle_and_solely_owned`,
   `the_executable_is_not_part_of_the_identity`, extended
   `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
+- `cargo test -p larp-hle --lib`: 108 passed, 2 ignored (includes the
+  `dyn_lod` step/nearest-choice tests).
 - In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
   compare native fps median/p10, draws, card-memory line, and the
   compile-guard/throttle lines in `play.log`.
