@@ -84,6 +84,15 @@ walking street), so treat cross-run comparisons as indicative.
 | Ultra perf + floor 0.35 (walk) | rejected | 7.4 | ~110 | 4,505 | — |
 | MVFG/DLSS-G arm (static) | rejected: GPU ~180 ms | 4.7 | ~180 | 5,600 | ~9.4 |
 | floor 0.25 (static) | rejected: near LODs cost more per draw | 5.1 | ~90 | 4,956 | 10.1 |
+| fed upload on (static) | confounded by scene change | 5.2 | ~87 | 5,606 | 10.0 |
+| fed upload off, v7 (static) | same scene class as fed-on | 5.2 | ~87 | 5,606 | 10.0 |
+| RT-off replicate, v8 (static) | fed off, line-placement fix in | 12.6–12.9 | ~31 | ~5,740 | 24.7 |
+
+Run-to-run variance at the spawn scene is large (in-game time of day,
+camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
+the same static config measured 14.6, 13.0 and 12.6 fps on good runs
+and ~5 fps on runs in a heavier scene state. Cross-run comparisons
+below that scale should be read as indicative, not exact.
 
 Final profile: 1280x720 DLSS Performance, XeSS FG 2x, RT directional/local
 shadows off, `LARP_DYN_LOD=18,21,0.5,0.75`, `LARP_LAZY_PIPELINES=1` on cold
