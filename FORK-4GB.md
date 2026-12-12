@@ -93,6 +93,7 @@ walking street), so treat cross-run comparisons as indicative.
 | async compute on (walking) | neutral, reverted to default | 13.3 | ~28 | ~5,670 | 26.7 |
 | 30-min soak (walking, final profile) | stable, no collapse; end segment fastest (lighter area + governor recovery) | 15.2 med, 15.7 end | ~25 | ~3,950 | 31.0 |
 | VRS on (walking) | neutral, reverted to default | ~15.5 settled end | ~25 | ~3,700 | ~31 |
+| v10 on Vodka v0.6.1 + demand-burst workers (walking) | fork rebased to v0.6.1; while a title thread waits on a pipeline, all steady compile workers drain at normal priority (was: 2-3 capped, below-normal). Only 3 stalls >50 ms in the whole run (max 208 ms) vs 1,663 (max 2.4 s) in the earlier cold-cache run | 15.5 med | ~21 | ~5,550 | 30.8 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
@@ -104,8 +105,9 @@ Final profile: 1280x720 DLSS Performance, XeSS FG 2x, RT directional/local
 shadows off, `LARP_DYN_LOD=18,21,0.5,0.75`, `LARP_LAZY_PIPELINES=1` on cold
 caches, `LARP_SHARED_COPIES=auto`, explicit stream budget 2000 in the
 launcher script. Native 20 sustained was not reached on this hardware;
-best settled native is ~13–15 fps at spawn and ~10.8 fps walking, i.e.
-~21–28 displayed with XeSS FG. The remaining frame time is mostly title
+best settled native is ~13–15 fps at spawn and ~15.5 fps walking on
+v10 (v0.6.1 base), i.e. ~25–31 displayed with XeSS FG. The remaining
+frame time is mostly title
 CPU/waits outside the layer's GPU/prep accounting.
 
 Operational notes from the night runs:
@@ -137,13 +139,13 @@ Vodka carries over).
 
 ## Verification
 
-- `cargo test -p larp-gpu --lib`: 292 passed, 11 ignored (includes new
+- `cargo test -p larp-gpu --lib`: 375 passed, 14 ignored on the v0.6.1 base (includes new
   tests: `shared_copies_default_on_only_under_6_gib`,
   `compile_throttle_covers_card_headroom`,
   `evictable_only_when_kept_idle_and_solely_owned`,
   `the_executable_is_not_part_of_the_identity`, extended
   `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
-- `cargo test -p larp-hle --lib`: 108 passed, 2 ignored (includes the
+- `cargo test -p larp-hle --lib`: 111 passed, 2 ignored on the v0.6.1 base (includes the
   `dyn_lod` step/nearest-choice tests).
 - In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
   compare native fps median/p10, draws, card-memory line, and the
