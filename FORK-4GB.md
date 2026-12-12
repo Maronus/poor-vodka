@@ -104,6 +104,7 @@ walking street), so treat cross-run comparisons as indicative.
 | aggressive governor band `20,23,0.35,0.75` (walking, v12) | scale floors at 0.35, density at 0.25; +0.6 fps over the 18,21,0.5 band, adopted into the launch profile | 17.0 med | ~19 | ~5,440 | ~34 |
 | 30-min soak, final v12 profile (walking) | stable: fps thirds 16.5 -> 15.0 -> 14.9 (arrival transient then plateau, not decay), governor only 17 changes in 30 min (scale 0.35 / density 0.25 held, no oscillation), card-memory pools flat, 0 stalls, 0 frames with GPU >100 ms | 15.1 med | ~23 | ~5,430 | ~30 |
 | Ultra Quality upscaling (walking, v12) | 554p internal in a light-draws run (4,050): fps only matched the Quality runs at 5,440 draws, so per-draw cost is higher; reverted to Quality for worst-case (city) headroom | 16.4 med | ~23 | ~4,050 | ~33 |
+| wandering-walk proxy for city load (v12) | open-loop veering script (`menu-script-heavy.txt`): avatar stayed in light areas (draws p50 4,000, max 5,131, no frames ≥6,000), fps 17.5 med, 0 stalls, density floored at 0.25. Automation cannot reproduce city traffic; that validation needs a human drive on v12 | 17.5 med | ~21 | ~4,000 | ~35 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
