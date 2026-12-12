@@ -966,6 +966,182 @@ pub unsafe fn updating(manager: usize) {
     unsafe { count::entered(manager) };
 }
 
+/// Dynamic draw-distance scale (`LARP_DYN_LOD=low,high,min,max`): the
+/// `draw_scale` option's pick is made smaller while frames run under `low`
+/// a second and larger, slowly, while they run over `high`, between `min`
+/// and `max`. Unset, it is on with `18,21,0.5,0.75` on adapters under
+/// 6 GiB and off elsewhere. Frames are counted in [`asking`], which the
+/// condition of the manager's update asks every frame; a decision queues a
+/// `draw_scale` pick through the ordinary commit path, so `lod_scale`,
+/// `grass_lod` and the inverse `small_cull_threshold` follow together
+/// (fields the file or the environment fixes are left alone). Decisions
+/// use the window's average rate (a frame longer than the gap starts a new
+/// window); a median-of-window variant is future work.
+mod dyn_lod {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    /// Frames counted over this long before each decision.
+    const WINDOW: Duration = Duration::from_secs(2);
+    /// Frame-counted decision point: whichever of this many frames or
+    /// WINDOW seconds comes first ends the window. At very low fps a pure
+    /// wall-clock window keeps resetting on long frames and the scale
+    /// never moves; counting frames guarantees decisions at any rate.
+    const WINDOW_FRAMES: u32 = 24;
+    /// A frame longer than this (a load, a pause, a menu) starts a new window.
+    const GAP: Duration = Duration::from_secs(2);
+
+    #[derive(Clone, Copy)]
+    struct Config {
+        low: f32,
+        high: f32,
+        min: f32,
+        max: f32,
+    }
+
+    struct Gov {
+        scale: f32,
+        last: Option<Instant>,
+        start: Option<Instant>,
+        frames: u32,
+        changes: u32,
+    }
+
+    static GOV: Mutex<Option<Gov>> = Mutex::new(None);
+
+    fn config() -> Option<Config> {
+        static CONFIG: OnceLock<Option<Config>> = OnceLock::new();
+        *CONFIG.get_or_init(|| {
+            if let Ok(text) = std::env::var("LARP_DYN_LOD") {
+                let v: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                let c = match v.as_slice() {
+                    [low, high, min, max] => Config { low: *low, high: *high, min: *min, max: *max },
+                    _ => {
+                        tracing::warn!(value = %text, "LARP_DYN_LOD: expected low,high,min,max (e.g. 18,21,0.5,0.75); off");
+                        return None;
+                    }
+                };
+                if !(c.low > 1.0 && c.high > c.low && c.min > 0.05 && c.max >= c.min) {
+                    tracing::warn!(value = %text, "LARP_DYN_LOD: out of range; off");
+                    return None;
+                }
+                tracing::info!(
+                    low = c.low, high = c.high, min = c.min, max = c.max,
+                    "dynamic draw distance scale: on (LARP_DYN_LOD)"
+                );
+                return Some(c);
+            }
+            let physical = larp_gpu::cardmem::adapter_memory();
+            (physical != 0 && physical < (6 << 30)).then(|| {
+                let c = Config { low: 18.0, high: 21.0, min: 0.5, max: 0.75 };
+                tracing::info!(
+                    low = c.low, high = c.high, min = c.min, max = c.max, physical_mb = physical >> 20,
+                    "dynamic draw distance scale: on (auto under 6 GiB)"
+                );
+                c
+            })
+        })
+    }
+
+    /// The scale multiplier for one decision at `fps` against the band
+    /// (`low`, `high`): far under the band steps down harder.
+    fn step_for(fps: f32, low: f32, high: f32) -> f32 {
+        if fps < low - 3.0 {
+            0.75
+        } else if fps < low {
+            0.87
+        } else if fps > high {
+            1.05
+        } else {
+            1.0
+        }
+    }
+
+    /// The choice index whose value is nearest `scale`.
+    pub(super) fn nearest(values: &[f64], scale: f32) -> usize {
+        values
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                (a.1 - f64::from(scale))
+                    .abs()
+                    .partial_cmp(&(b.1 - f64::from(scale)).abs())
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .map_or(0, |(i, _)| i)
+    }
+
+    /// One frame of the world: the scale to hold from now on, when a
+    /// decision was made (`None` between decisions or when off).
+    pub(super) fn tick() -> Option<f32> {
+        let c = config()?;
+        let now = Instant::now();
+        let mut slot = GOV.lock().unwrap_or_else(|e| e.into_inner());
+        let g = slot.get_or_insert_with(|| Gov { scale: c.max, last: None, start: None, frames: 0, changes: 0 });
+        let gap = g.last.is_none_or(|last| now.duration_since(last) > GAP);
+        g.last = Some(now);
+        if gap {
+            g.start = Some(now);
+            g.frames = 0;
+            return None;
+        }
+        g.frames += 1;
+        let start = *g.start.get_or_insert(now);
+        let elapsed = now.duration_since(start);
+        if elapsed < WINDOW && g.frames < WINDOW_FRAMES {
+            return None;
+        }
+        let fps = g.frames as f32 / elapsed.as_secs_f32();
+        g.start = Some(now);
+        g.frames = 0;
+        let was = g.scale;
+        let step = step_for(fps, c.low, c.high);
+        let next = if step < 1.0 {
+            (was * step).max(c.min)
+        } else if step > 1.0 {
+            (was * step).min(c.max)
+        } else {
+            was
+        };
+        if (next - was).abs() > 1e-4 {
+            g.scale = next;
+            g.changes += 1;
+            if g.changes <= 30 || g.changes % 25 == 0 {
+                tracing::info!(
+                    fps = format_args!("{fps:.1}"),
+                    from = format_args!("{was:.3}"),
+                    to = format_args!("{next:.3}"),
+                    changes = g.changes,
+                    "dynamic draw distance scale"
+                );
+            }
+        }
+        Some(g.scale)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{nearest, step_for};
+
+        #[test]
+        fn step_for_steps_down_harder_far_under_the_band() {
+            assert_eq!(step_for(5.0, 18.0, 21.0), 0.75);
+            assert_eq!(step_for(17.0, 18.0, 21.0), 0.87);
+            assert_eq!(step_for(19.5, 18.0, 21.0), 1.0);
+            assert_eq!(step_for(25.0, 18.0, 21.0), 1.05);
+        }
+
+        #[test]
+        fn nearest_choice_to_the_scale() {
+            let values = [0.25, 0.5, 0.75, 1.0];
+            assert_eq!(nearest(&values, 0.5), 1);
+            assert_eq!(nearest(&values, 0.6), 1);
+            assert_eq!(nearest(&values, 0.8), 2);
+            assert_eq!(nearest(&values, 4.0), 3);
+        }
+    }
+}
+
 /// At the entry of `frame_settings_mgr_needs_update(manager)`: a change
 /// waiting to take effect in this run goes to the manager's set in a copy
 /// of its current block, unless the manager holds a pending or a
@@ -988,6 +1164,21 @@ pub unsafe fn updating(manager: usize) {
 pub unsafe fn asking(manager: usize) {
     #[cfg(feature = "diagnostics")]
     count::asked();
+    if let Some(scale) = dyn_lod::tick() {
+        let mut guard = state();
+        if let Some(s) = guard.as_mut()
+            && let Some(o) = s.opts.iter_mut().find(|o| o.def.target == Target::DrawScale)
+            && o.env.is_none()
+            && o.wanted.is_none()
+        {
+            let values: Vec<f64> = o.def.choices.iter().map(|c| c.value).collect();
+            let idx = dyn_lod::nearest(&values, scale);
+            if o.running != Some(idx) && o.queued != Some(Some(idx)) {
+                o.queued = Some(Some(idx));
+                QUEUED.store(true, Ordering::Release);
+            }
+        }
+    }
     if !QUEUED.load(Ordering::Acquire) {
         return;
     }
