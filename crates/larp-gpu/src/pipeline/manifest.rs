@@ -145,6 +145,7 @@ const RECORD: usize = 32;
     "LARP_ALIAS_TILED",
     "LARP_LATEWARP_PATH",
     "LARP_SHARED_COPIES",
+    "LARP_DEMAND_BURST",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
