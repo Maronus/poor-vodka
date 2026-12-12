@@ -125,6 +125,15 @@ Operational notes from the night runs:
   listed pipelines at a few per second. Fixed above (legacy fallbacks
   included); never purge the driver DXCache casually — it forces those
   recompiles.
+- Cold-cache A/B for the demand burst (`LARP_DEMAND_BURST=0`, warm
+  pipeline cache renamed aside) could not be completed through the
+  scripted harness: with no manifest the title sat in the menu/loading
+  compile queue (~700 pipelines being made, draining ~1.6/s) and the
+  fixed-timing pad script never got it in-world. The burst's isolated
+  effect remains supported by mechanism (all steady workers + normal
+  priority only while a title thread waits) and by the pre-fix cold run
+  (1,663 stalls, max 2.4 s) vs post-fix warm runs (≤42, max 524 ms);
+  a driving user's first-visit-to-new-area case is between those.
 - Synthetic key/mouse input (SendKeys/PostMessage) does not drive the
   title's account-picker screen (it reads raw input); the layer's own
   `LARP_INPUT_SCRIPT` pad script does. Medal's F8 clip hotkey likewise
