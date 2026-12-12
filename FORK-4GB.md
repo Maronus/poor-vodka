@@ -91,6 +91,7 @@ walking street), so treat cross-run comparisons as indicative.
 | governor floor 0.35 + perf (walking) | no better than floor 0.5 | 12.9 | ~30 | ~6,400 | ~25.8 |
 | crowd/traffic density 50% (walking) | no benefit | 11.5 | ~35 | ~7,730 | ~23 |
 | async compute on (walking) | neutral, reverted to default | 13.3 | ~28 | ~5,670 | 26.7 |
+| 30-min soak (walking, final profile) | stable, no collapse; end segment fastest (lighter area + governor recovery) | 15.2 med, 15.7 end | ~25 | ~3,950 | 31.0 |
 
 Run-to-run variance at the spawn scene is large (in-game time of day,
 camera micro-position from idle sway, VRAM near-full at ~3,940 MiB):
