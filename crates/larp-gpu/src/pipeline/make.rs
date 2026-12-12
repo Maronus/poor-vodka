@@ -876,6 +876,13 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
                 })
             }
         }
+        // Demand-burst wakeup: parked workers (3..steady) only join once
+        // notified. Without this, the notify_one from `start` can be
+        // consumed by a worker that re-checks before IN_WAIT rises, and
+        // the title thread then compiles inline while workers sleep.
+        // Notify under QUEUE so `next`'s check-then-wait cannot miss it.
+        let _q = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        AVAILABLE.notify_all();
     }
     let started = Instant::now();
     let made_here_flag = claim(p);
@@ -2327,6 +2334,11 @@ fn workers() -> bool {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             return;
                         };
+                        // Demand may have begun while parked in `next`:
+                        // re-sync priority before compiling, not next loop.
+                        if demand_burst_on() && IN_WAIT.load(Ordering::Relaxed) > 0 {
+                            sync_worker_priority(true, &mut current_bulk);
+                        }
                         let began = Instant::now();
                         BUSY.fetch_add(1, Ordering::Relaxed);
                         p.make();

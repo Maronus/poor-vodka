@@ -240,7 +240,30 @@ pub fn texture_drop() -> u32 {
 /// (LarpCity PR #5691.)
 pub fn band_drop(band: u32) -> u32 {
     BAND_CALLS.fetch_add(1, Relaxed);
-    texture_drop().max(adaptive_drop(PRESSURE_LEVEL.load(Relaxed) as u32, band))
+    drop_for(texture_drop(), PRESSURE_LEVEL.load(Relaxed) as u32, band, pressure_exceed_on())
+}
+
+/// The drop for one band: the player's, or the pressure's where it asks
+/// for more. With `exceed` (wave1 VRAM spike R1, `LARP_PRESSURE_EXCEED=1`),
+/// a refusal-driven level past [`CARD_OVER_MOST`] exceeds the player's
+/// drop by one (capped at 3): at texture_detail=2 the pressure machine
+/// otherwise cannot bite and refusals reduce nothing. Card-driven levels
+/// (at most [`CARD_OVER_MOST`]) never exceed.
+fn drop_for(player: u32, level: u32, band: u32, exceed: bool) -> u32 {
+    let base = player.max(adaptive_drop(level, band));
+    if exceed && level > CARD_OVER_MOST { (base + 1).min(3) } else { base }
+}
+
+/// Whether refusal pressure may exceed the player's texture drop by one
+/// (`LARP_PRESSURE_EXCEED=1`); default off (the pre-spike behavior).
+fn pressure_exceed_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_PRESSURE_EXCEED").is_ok_and(|v| {
+            let v = v.trim();
+            v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true")
+        })
+    })
 }
 
 /// Bands chosen since the start, for the pressure's periodic line.
@@ -738,6 +761,22 @@ mod tests {
         assert_eq!((0..=3).map(|b| adaptive_drop(0, b)).collect::<Vec<_>>(), [0, 0, 0, 0]);
         assert_eq!((0..=3).map(|b| adaptive_drop(1, b)).collect::<Vec<_>>(), [1, 1, 0, 0]);
         assert_eq!((0..=3).map(|b| adaptive_drop(MOST_PRESSURE, b)).collect::<Vec<_>>(), [2, 2, 2, 2]);
+    }
+
+    #[test]
+    fn pressure_exceed_only_bites_past_the_card_cap() {
+        // Off: unchanged (player drop 2 dominates at every level here).
+        for band in 0..=3 {
+            assert_eq!(drop_for(2, 4, band, false), 2.max(adaptive_drop(4, band)));
+            assert_eq!(drop_for(2, 2, band, false), 2);
+        }
+        // On: refusal-driven levels past CARD_OVER_MOST exceed by one, capped at 3.
+        assert_eq!(drop_for(2, 3, 3, true), 3, "near band thinned only at refusal-driven level 3+");
+        assert_eq!(drop_for(2, 4, 0, true), 3);
+        assert_eq!(drop_for(0, 4, 3, true), 3);
+        // Card-driven levels (at most CARD_OVER_MOST) never exceed.
+        assert_eq!(drop_for(2, 2, 0, true), 2);
+        assert_eq!(drop_for(0, 2, 1, true), 1);
     }
 
     #[test]

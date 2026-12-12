@@ -151,6 +151,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_DEMAND_BURST",
     "LARP_DYN_DENSITY",
     "LARP_DYN_RES",
+    "LARP_PRESSURE_EXCEED",
 ];
 /// Nor do those with these prefixes.
 const RUNTIME_ONLY_PREFIXES: [&str; 3] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FRAME_WARP"];
