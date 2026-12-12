@@ -1,0 +1,134 @@
+# poor-vodka — Vodka tuned for 4 GiB cards
+
+Fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka) at v0.5.5
+(commit `8c65543`), branch `4gb-vram`. Goal: run well on 4 GiB laptop GPUs
+(RTX 3050 class), where the layer's defaults — tuned for 6–8 GiB cards —
+spill card memory into shared memory and starve streamed texture loads.
+
+## What changes vs stock Vodka, and why
+
+1. **Host copies in system memory on cards under 6 GiB** (`ownedslab.rs`,
+   `LARP_SHARED_COPIES=auto|1|0`, default `auto`).
+   The small host copies of GPU-owned memory were placed in card heaps.
+   On a 4 GiB card that is ~635 MB of the scarce resource; in upload
+   (system-memory) heaps the card reads them over the bus instead, and the
+   streamed textures get the room. `=0` restores card placement for A/B.
+
+2. **Bulk pipeline compilation also throttles on low card headroom**
+   (`pipeline/make.rs`). The existing throttle only watched Windows
+   commit/RAM. On a 4 GiB card, compiled pipelines fill the card's budget
+   long before commit runs low, and unthrottled cold compiles push the card
+   into shared-memory spill. Makers now also throttle to 2 workers when
+   card free space falls under 512 MiB, resuming at 768 MiB — never to
+   zero, so compilation always progresses.
+
+3. **Stream-category floor of 1800 MiB on cards of 6 GiB or less**
+   (`pager.rs`). The auto category target was a third of the process
+   budget — ~1300 MiB on a 4 GiB card — which starves streaming into
+   refusal loops. The floor never exceeds the lesser of process budget
+   and physical memory, and explicit `--stream-budget` still wins.
+
+4. **Idle pipeline eviction under card pressure** (`pipeline/make.rs`).
+   When the compile throttle engages on low card headroom, idle kept
+   pipelines (made, not queued, registry as sole owner) are evicted
+   oldest-first, releasing their host pipelines on the card so makers
+   keep progressing instead of waiting for memory nothing frees.
+
+5. **Warm manifest survives a different executable** (`pipeline/manifest.rs`).
+   The manifest identity hashed the executable file, so any fork or rebuild
+   discarded the warm cache and recompiled ~83k listed pipelines. The exe
+   is out of the identity (translator settings, replacements, samplers,
+   runtime modules and description-affecting env still are), with a
+   one-time legacy fallback for manifests written by stock Vodka v0.5.5.
+   `LARP_SHARED_COPIES` is runtime-only for identity purposes.
+
+6. **Dynamic draw-distance governor** (`larp-hle/settings.rs`,
+   `LARP_DYN_LOD=low,high,min,max`). Vodka had no governor; the
+   `draw_scale` pick now follows the frame rate through the existing
+   commit path (`lod_scale`, `grass_lod` and inverse
+   `small_cull_threshold` together), stepping down harder far under the
+   band and recovering slowly above it. Unset: on with `18,21,0.5,0.75`
+   under 6 GiB. Fields fixed by file/env are left alone. Decisions average
+   the window; a median-of-window variant is future work.
+
+7. **Fed-heap buffers in system memory** (`host.rs`, `shadow.rs`). The fed
+   heap's buffers (written by the feed's copies, read by shaders) are
+   created flagless in upload heaps while fed sharing is on, falling back
+   to the card-heap UAV path on any refusal. Unlike item 1's owned
+   copies — which the breaker disables after the first refused UAV
+   placement — fed buffers are the copy class that can actually live in
+   system memory, at the cost of GPU reads over the bus. Measured
+   regression (static-scene GPU time roughly tripled), so fed sharing is
+   now opt-in only via `LARP_SHARED_COPIES=1`; auto leaves fed buffers
+   on the card. Known limitation: line placements into a shared fed
+   heap still request unordered access and fail — another reason the
+   default is off.
+
+Already present in stock Vodka and kept: residency alias-pool priority
+for cards under 10 GiB, pager refusal backoff, commit/RAM compile
+throttle, warm pipeline manifest, auto stream-budget scaling.
+
+## Measured results (RTX 3050 Laptop 4 GB, automated runs)
+
+Settled segments from `play.log` host lines (native = rendered fps;
+displayed = XeSS FG pictures shown). Scenes vary by run (spawn vista vs
+walking street), so treat cross-run comparisons as indicative.
+
+| Run | Config | Native fps | GPU ms | Draws | Displayed |
+|---|---|---|---|---|---|
+| fork v3 walk | 720p DLSS perf, RT low, no governor | 4.4 | ~185 | 9,840 | — (FG off) |
+| + governor (floor 0.5) walk | as above + dyn governor | 10.8 | ~54 | 7,240 | — (FG off) |
+| + RT shadows off, static spawn | XeSS FG 2x | 14.6 | ~26 | 3,663 | 27.4 |
+| static replicate | same | 13.0 | ~32 | 5,642 | ~26 |
+| Ultra perf + floor 0.35 (walk) | rejected | 7.4 | ~110 | 4,505 | — |
+| MVFG/DLSS-G arm (static) | rejected: GPU ~180 ms | 4.7 | ~180 | 5,600 | ~9.4 |
+| floor 0.25 (static) | rejected: near LODs cost more per draw | 5.1 | ~90 | 4,956 | 10.1 |
+
+Final profile: 1280x720 DLSS Performance, XeSS FG 2x, RT directional/local
+shadows off, `LARP_DYN_LOD=18,21,0.5,0.75`, `LARP_LAZY_PIPELINES=1` on cold
+caches, `LARP_SHARED_COPIES=auto`, explicit stream budget 2000 in the
+launcher script. Native 20 sustained was not reached on this hardware;
+best settled native is ~13–15 fps at spawn and ~10.8 fps walking, i.e.
+~21–28 displayed with XeSS FG. The remaining frame time is mostly title
+CPU/waits outside the layer's GPU/prep accounting.
+
+Operational notes from the night runs:
+
+- The warm manifest identity originally hashed the executable, so any
+  fork build silently discarded the warm cache and recompiled ~83k
+  listed pipelines at a few per second. Fixed above (legacy fallbacks
+  included); never purge the driver DXCache casually — it forces those
+  recompiles.
+- Synthetic key/mouse input (SendKeys/PostMessage) does not drive the
+  title's account-picker screen (it reads raw input); the layer's own
+  `LARP_INPUT_SCRIPT` pad script does. Medal's F8 clip hotkey likewise
+  ignores synthetic F8 — use a physical keypress to clip.
+- A reboot is still pending for the pagefile raise registered earlier
+  (initial 12288 / max 24576 MB); commit headroom warnings are expected
+  to disappear once it takes effect.
+
+## Build (Windows, NVIDIA)
+
+```powershell
+cargo build --release -p larp   # produces target/release/vodka.exe
+```
+
+Place the built `vodka.exe` beside the runtime folders of a stock Vodka
+install (`D3D12/`, `dlss/`, `streamline/`, `mfg/`, `fsr/`, `SDL3.dll`),
+or use the upstream packaging scripts. First start re-translates shaders
+once (translator unchanged by this fork, so a warm cache from stock
+Vodka carries over).
+
+## Verification
+
+- `cargo test -p larp-gpu --lib`: 292 passed, 11 ignored (includes new
+  tests: `shared_copies_default_on_only_under_6_gib`,
+  `compile_throttle_covers_card_headroom`,
+  `evictable_only_when_kept_idle_and_solely_owned`,
+  `the_executable_is_not_part_of_the_identity`, extended
+  `auto_category_target_only_lowers_small_cards_without_an_asked_budget`).
+- `cargo test -p larp-hle --lib`: 108 passed, 2 ignored (includes the
+  `dyn_lod` step/nearest-choice tests).
+- In-game A/B vs stock Vodka 0.5.5 pending hardware runs: same route,
+  compare native fps median/p10, draws, card-memory line, and the
+  compile-guard/throttle lines in `play.log`.

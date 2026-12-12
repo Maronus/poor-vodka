@@ -199,18 +199,14 @@ pub(crate) fn disable_shared() {
 }
 
 /// Whether fed-heap buffers ([`crate::host::Host::fed_buffer`]) may live
-/// in system memory: the same env-and-card decision as [`shared_copies`],
-/// except that a refused owned placement does not turn it off — the fed
-/// placement has its own fallback to a card heap.
+/// in system memory: only when `LARP_SHARED_COPIES=1`. Auto-on under
+/// 6 GiB was measured slower (the GPU reads the fed heap over the bus on
+/// most draws: static-scene GPU time roughly tripled), so sharing there
+/// is opt-in; the owned-copies breaker ([`shared_copies`]) does not
+/// affect this decision either way.
 pub(crate) fn fed_shared() -> bool {
     static FED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FED.get_or_init(|| {
-        let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
-        shared_copies_for(
-            std::env::var("LARP_SHARED_COPIES").ok().as_deref(),
-            physical,
-        )
-    })
+    *FED.get_or_init(|| std::env::var("LARP_SHARED_COPIES").ok().as_deref() == Some("1"))
 }
 
 pub(crate) fn shared_copies() -> bool {
