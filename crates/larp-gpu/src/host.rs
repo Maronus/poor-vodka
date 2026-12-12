@@ -14075,8 +14075,16 @@ fn buffers() -> u32 {
     if !crate::xefg::on() && crate::streamline::active() {
         crate::streamline::buffers()
     } else {
-        BUFFERS
+        parse_swap_buffers(std::env::var("LARP_SWAP_BUFFERS").ok().as_deref())
     }
+}
+
+/// Swap chain buffer count (`LARP_SWAP_BUFFERS`, clamped 2..=4, default 2):
+/// more buffers let the title record further ahead of the XeSS pacing in
+/// `Present`; they also queue one more frame of latency each.
+fn parse_swap_buffers(v: Option<&str>) -> u32 {
+    v.and_then(|s| s.trim().parse::<u32>().ok())
+        .map_or(BUFFERS, |n| n.clamp(2, 4))
 }
 
 /// Whether the swap chain was made to present without waiting for the
@@ -16778,6 +16786,16 @@ mod group_plan_tests {
         assert!(async_present_setting(Some("1")));
         assert!(async_present_setting(Some(" on ")));
         assert!(async_present_setting(Some("TRUE")));
+    }
+
+    #[test]
+    fn swap_buffers_clamp_to_the_supported_range() {
+        assert_eq!(parse_swap_buffers(None), BUFFERS);
+        assert_eq!(parse_swap_buffers(Some("3")), 3);
+        assert_eq!(parse_swap_buffers(Some(" 4 ")), 4);
+        assert_eq!(parse_swap_buffers(Some("1")), 2);
+        assert_eq!(parse_swap_buffers(Some("9")), 4);
+        assert_eq!(parse_swap_buffers(Some("auto")), BUFFERS);
     }
 
     #[test]
