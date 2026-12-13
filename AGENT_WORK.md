@@ -72,3 +72,9 @@ K pooled MAD 3.04 / L 1.61 / M 3.25 (44 pairs each) — **L stands**.
 - In flight at stop: cooldown ON smoke (fast harness) — rerun on resume; then OFF control same exe. Metrics: no_room rate, moved bytes, prep, tail lows.
 - Queue: cooldown verdict -> submit-ahead already rejected -> cherry-pick 62cdad9 assessment -> THIN_LARGEST_FIRST city validation; user city tests pending: PRESSURE_EXCEED=1 drive, preset-L flicker judgement, thin-4 delay feel.
 - Goal paused by user instruction; resume with /goal resume tomorrow.
+
+## Cherry-pick 62cdad9 reassessment (2026-12-13)
+- list7 reuse: ALREADY in our base (HostList.list7, cast at creation; mesh dispatch already uses it).
+- keep_pipeline single-lock: largely superseded upstream by State-side noted_pipelines dedup + keep_unk batching (single-lock drain via keep_batch). Port would save little.
+- TLS SentObjects (per-submission HashSet -> TLS scratch): only remaining piece; one allocation per submission — marginal, deferred.
+- Conclusion: 62cdad9 mostly already upstream. Deprioritized; next code targets are VRAM R2 (geometry gate) / R4 (residency priorities) and Tequila RT_BATCH_COPIES + MIP_HEAP_INDEX switches.
