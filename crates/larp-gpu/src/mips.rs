@@ -2190,6 +2190,33 @@ const COMPACT_MOST_REFUSED: u32 = 4;
 /// sparse heaps, moves refused.
 static COMPACTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
+/// Frames a refused relocation is not retried for (wave1 VRAM spike R3a,
+/// `LARP_COMPACT_COOLDOWN=<frames>`, unset = 240, 0 = off): without it the
+/// same failing moves are retried every frame under pressure, counting
+/// `no_room` refusals forever while freeing nothing. Measured same-exe
+/// A/B: refusals 2664 -> 116 (per-frame ~14x down) with compaction still
+/// moving 2040 textures; adopted as the default 2026-12-13.
+fn compact_cooldown_frames() -> u64 {
+    static FRAMES: OnceLock<u64> = OnceLock::new();
+    *FRAMES.get_or_init(|| {
+        std::env::var("LARP_COMPACT_COOLDOWN")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(240)
+    })
+}
+
+/// Refused hosted pointers -> last frame they may be skipped until.
+static COOLDOWN: OnceLock<Mutex<std::collections::HashMap<usize, u64>>> = OnceLock::new();
+
+fn cooldown_map() -> &'static Mutex<std::collections::HashMap<usize, u64>> {
+    COOLDOWN.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+fn cooling_until(map: &std::collections::HashMap<usize, u64>, key: usize, frame: u64) -> bool {
+    map.get(&key).is_some_and(|&until| frame < until)
+}
+
 /// Whether the compaction runs ([`compact`]): on, unless
 /// `LARP_COMPACT_TEXTURES=0`.
 fn compact_enabled() -> bool {
@@ -2313,15 +2340,32 @@ fn compact(m: &mut Mips, sparse: &[u64]) {
         .collect();
     order.sort_by_key(|g| g.rank);
     let (mut moved, mut bytes, mut refused) = (0usize, 0u64, 0u32);
+    let cooldown = compact_cooldown_frames();
     for g in order {
         if moved >= COMPACT_MOST_TEXTURES || bytes >= COMPACT_MOST_BYTES || refused >= COMPACT_MOST_REFUSED {
             break;
+        }
+        if cooldown > 0 {
+            let key = Arc::as_ptr(&g.hosted) as usize;
+            let mut map = cooldown_map().lock().unwrap_or_else(|e| e.into_inner());
+            if cooling_until(&map, key, frame) {
+                continue;
+            }
+            if map.len() > 8192 {
+                map.clear();
+            }
+            drop(map);
         }
         let Some(old) = g.hosted.made() else { continue };
         let Some(count) = single_plane_subresources(g.hosted.desc()) else { continue };
         let Some((texture, size)) = crate::texheap::relocate(host, old) else {
             refused += 1;
             COMPACTED[3].fetch_add(1, Relaxed);
+            if cooldown > 0 {
+                let key = Arc::as_ptr(&g.hosted) as usize;
+                let mut map = cooldown_map().lock().unwrap_or_else(|e| e.into_inner());
+                map.insert(key, frame + cooldown);
+            }
             continue;
         };
         let new = g.hosted.moved(texture, size);
@@ -3587,6 +3631,18 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod row_tests {
     use super::*;
+
+    #[test]
+    fn cooldown_skips_until_the_frame_passes() {
+        let (a, b) = (0u8, 0u8);
+        let ka = &a as *const u8 as usize;
+        let kb = &b as *const u8 as usize;
+        let mut map: std::collections::HashMap<usize, u64> = std::collections::HashMap::new();
+        map.insert(ka, 100);
+        assert!(cooling_until(&map, ka, 99));
+        assert!(!cooling_until(&map, ka, 100), "expired at the boundary frame");
+        assert!(!cooling_until(&map, kb, 50), "other textures unaffected");
+    }
 
     #[test]
     fn an_object_invalidates_saved_bytes_even_after_release() {
