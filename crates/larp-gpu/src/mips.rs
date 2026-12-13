@@ -2191,16 +2191,18 @@ const COMPACT_MOST_REFUSED: u32 = 4;
 static COMPACTED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 /// Frames a refused relocation is not retried for (wave1 VRAM spike R3a,
-/// `LARP_COMPACT_COOLDOWN=<frames>`, 0 (default) = off): without it the
+/// `LARP_COMPACT_COOLDOWN=<frames>`, unset = 240, 0 = off): without it the
 /// same failing moves are retried every frame under pressure, counting
-/// `no_room` refusals forever while freeing nothing.
+/// `no_room` refusals forever while freeing nothing. Measured same-exe
+/// A/B: refusals 2664 -> 116 (per-frame ~14x down) with compaction still
+/// moving 2040 textures; adopted as the default 2026-12-13.
 fn compact_cooldown_frames() -> u64 {
     static FRAMES: OnceLock<u64> = OnceLock::new();
     *FRAMES.get_or_init(|| {
         std::env::var("LARP_COMPACT_COOLDOWN")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(0)
+            .unwrap_or(240)
     })
 }
 
