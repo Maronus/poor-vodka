@@ -1,9 +1,19 @@
 # poor-vodka — Vodka tuned for 4 GiB cards
 
-Fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka) at v0.5.5
-(commit `8c65543`), branch `4gb-vram`. Goal: run well on 4 GiB laptop GPUs
-(RTX 3050 class), where the layer's defaults — tuned for 6–8 GiB cards —
-spill card memory into shared memory and starve streamed texture loads.
+Fork of [skuza-oss/vodka](https://github.com/skuza-oss/vodka), originally
+branched at v0.5.5 (`8c65543`), now on branch `4gb-vram-063` synced to
+upstream **v0.7.6** (`0f331e0`, merge `e3b641f`). Goal: run well on 4 GiB
+laptop GPUs (RTX 3050 class), where the layer's defaults — tuned for 6–8 GiB
+cards — spill card memory into shared memory and starve streamed texture loads.
+
+Latest upstream sync (2026-12-16): merged v0.7.6 and kept the fork deltas
+(exe-excluded manifest identity, card-headroom compile throttle fold) on top
+of upstream's `job.prepare()` and settings changes. Added ScriptHook VI hosted
+start (`apps/larp/src/scripthook.rs`) before title start, so VIctoryTrainer
+2.2.0 (`trainer.asi` under `%LOCALAPPDATA%\VIctoryTrainer\shvi\`) loads
+`victory_on_title_mapped`; `VICTORY_SCRIPTHOOK=1` +
+`VICTORY_SCRIPTHOOK_DIR=<profile folder>` selects it explicitly, and the
+default profile is auto-detected when unset.
 
 ## What changes vs stock Vodka, and why
 
