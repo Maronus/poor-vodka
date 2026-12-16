@@ -334,6 +334,13 @@ pub fn run(
     larp_hle::runtime::set_title_dll_loader(Box::new(move |file| {
         late.load(file, show).map_err(|e| format!("{e:#}"))
     }));
+    // VIctoryTrainer's ScriptHook VI core, if installed, before the title runs.
+    crate::scripthook::start(
+        title_dir,
+        image.base(),
+        image.info().size_of_image as u64,
+        image.info().timestamp,
+    );
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls, larp_hle::modules::placement::title_thread)? };
     let code = main

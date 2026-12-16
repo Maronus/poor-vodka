@@ -15,6 +15,7 @@ mod mods;
 mod pieces;
 mod rain;
 mod run;
+mod scripthook;
 mod shader;
 mod subrender;
 mod translate;
