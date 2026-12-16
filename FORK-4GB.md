@@ -10,10 +10,15 @@ Latest upstream sync (2026-12-16): merged v0.7.6 and kept the fork deltas
 (exe-excluded manifest identity, card-headroom compile throttle fold) on top
 of upstream's `job.prepare()` and settings changes. Added ScriptHook VI hosted
 start (`apps/larp/src/scripthook.rs`) before title start, so VIctoryTrainer
-2.2.0 (`trainer.asi` under `%LOCALAPPDATA%\VIctoryTrainer\shvi\`) loads
+2.2.0 (`trainer.asi` under
+`%LOCALAPPDATA%\Vodka\mods\VIctoryTrainer\shvi\`) loads
 `victory_on_title_mapped`; `VICTORY_SCRIPTHOOK=1` +
 `VICTORY_SCRIPTHOOK_DIR=<profile folder>` selects it explicitly, and the
-default profile is auto-detected when unset.
+default profile is auto-detected when unset. The launcher's own updates
+install the stock `vodka.exe` and drop the hook; after a launcher update,
+redeploy the fork exe (kept beside it as
+`vodka.exe.poorvodka-076trainer.bak`; trainer files under `mods\` are not
+touched).
 
 ## What changes vs stock Vodka, and why
 

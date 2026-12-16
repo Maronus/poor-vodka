@@ -5,13 +5,17 @@ _Last updated: 2026-12-16 (upstream v0.7.6 sync + VIctoryTrainer hosted start)._
 ## Current implementation
 - Fork of Vodka **v0.7.6** (upstream `0f331e0`, merge `e3b641f`), branch
   `4gb-vram-063`, deployed exe (sha256
-  `1B908CF9EC76D7E6D0780CC3153D4FD5E8BF3D93F50ECECD59E0803835ED090E`) in
-  `%LOCALAPPDATA%\Vodka\vodka.exe`, hash-verified. Previous deployed exe backed
-  up as `vodka.exe.poorvodka-075merge.bak` (`76ADC22C…`); older stock/fork
+  `E5B410F5F03E2D7FA429AB8501F5143CB62A423E2C75C3DE1114B1512B582C8A`) in
+  `%LOCALAPPDATA%\Vodka\vodka.exe`, hash-verified. The same build is kept as
+  `vodka.exe.poorvodka-076trainer.bak`; the stock exe the launcher's v0.7.6
+  update installed is `vodka.exe.poorvodka-076stock.bak` (`A9E9DE63…`); older
   backups beside the exe.
+- Launcher updates install the stock `vodka.exe` and drop the trainer hook.
+  After any launcher update, redeploy `vodka.exe.poorvodka-076trainer.bak`;
+  the launcher does not touch `mods\` or the trainer profile.
 - ScriptHook VI hosted start (`apps/larp/src/scripthook.rs`) calls
   `victory_on_title_mapped` before title start; user env vars set
-  (`VICTORY_SCRIPTHOOK=1`, `VICTORY_SCRIPTHOOK_DIR=%LOCALAPPDATA%\VIctoryTrainer`,
+  (`VICTORY_SCRIPTHOOK=1`, `VICTORY_SCRIPTHOOK_DIR=%LOCALAPPDATA%\Vodka\mods\VIctoryTrainer`,
   `SHVI_EXPERIMENTAL_VEHICLE=1`). Verified live 2026-12-16: `shvi.log` shows
   `trainer.asi` + `victory_density.asi` load returned 0, core ready with 2
   plugins, overlay attached to the swap chain.
